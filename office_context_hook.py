@@ -7,6 +7,7 @@ semantic permission engine for arbitrary native shell or browser operations.
 """
 from contextlib import closing
 import hashlib
+import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ LEGACY_DATA=ROOT/'local_backups'/'current-task-hooks'
 # Keep the trusted installation scope and existing fences readable in place.
 DATA=Path(tempfile.gettempdir())/('ai-office-current-task-hooks-'+hashlib.sha256(str(ROOT).casefold().encode('utf-8')).hexdigest()[:16])
 SETTINGS=LEGACY_DATA/'installation.json'
-REVISION='2026-11-19-live-native-checkpoint-v10'
+REVISION='2026-11-30-applied-followup-clock-v11'
 UUID=r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 
 
@@ -103,8 +104,20 @@ def read_checkpoint(thread):
             if row:
                 value=json.loads(row[1]);origin=c.execute('SELECT status FROM assistant_requests WHERE id=?',(row[0],)).fetchone()
                 stopped=bool(c.execute("SELECT 1 FROM assistant_inputs WHERE request_id=? AND kind='stop' LIMIT 1",(row[0],)).fetchone()) if 'assistant_inputs' in tables else False
+                created=value.get('created',0)
+                if 'assistant_inputs' in tables:
+                    # A delivered follow-up is a new human input in the same
+                    # request. Compare its time with native prompts, not only
+                    # the original request's creation time. Lifecycle and stop
+                    # eligibility below remain unchanged.
+                    followup=c.execute("SELECT created FROM assistant_inputs WHERE request_id=? AND kind='message' AND state='applied' ORDER BY created DESC,rowid DESC LIMIT 1",(row[0],)).fetchone()
+                    if followup:
+                        try:
+                            stamp=dt.datetime.fromisoformat(followup[0])
+                            if stamp.tzinfo is not None:created=max(float(created or 0),stamp.timestamp())
+                        except (TypeError,ValueError,OverflowError):pass
                 candidates.append({'request_id':row[0],'user_message':value.get('user_goal') or '',
-                    'state':value.get('state'),'created':value.get('created',0),'source':'office_relay',
+                    'state':value.get('state'),'created':created,'source':'office_relay',
                     'input_revision':value.get('input_revision',0),
                     'followups': [{'kind':r[0],'message':r[1]} for r in c.execute('SELECT kind,message FROM assistant_inputs WHERE request_id=? ORDER BY created,rowid',(row[0],)).fetchall()][-20:] if 'assistant_inputs' in tables else [],
                     'eligible':bool(value.get('user_goal') and value.get('state') in {'sending','sent'} and origin and origin[0]=='running' and not stopped)})
