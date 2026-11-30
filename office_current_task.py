@@ -150,13 +150,35 @@ def read_current(request_id=None, *, thread_id=None):
         # One live turn with bounded outputs is enough to identify exact
         # delivery prefixes. Original Office goals still come from their DB
         # records; there is no scan back into completed historical turns.
-        args={'threadId':thread,'hostId':'local','turnLimit':1,'includeOutputs':True,'maxOutputCharsPerItem':6000}
+        args={'threadId':thread,'hostId':'local','turnLimit':1,'itemLimit':100,'includeOutputs':True,'maxOutputCharsPerItem':6000}
         data=project_panels._call('read_thread',args)
         if data.get('thread',{}).get('id')!=thread:return _denied(thread,'조회 대상 대화가 다릅니다.')
         turns=sorted(data.get('turns',[]),key=lambda t:t.get('startedAt') or 0,reverse=True)
         if not turns:return _denied(thread,'실제 입력 턴을 확인하지 못했습니다.')
         turn=turns[0]
         candidates=[i for i in turn.get('items',[]) if i.get('type')=='userMessage' or bridge._is_delivery(i)]
+        # read_thread pages items within a turn too. A long running turn can
+        # hide its original input behind the default recent-item window.
+        # Follow only this exact turn's item cursor, never an older turn.
+        cursor=turn.get('nextItemCursor')
+        seen=set()
+        for _ in range(8):
+            if candidates or not cursor or cursor in seen:break
+            seen.add(cursor)
+            page=project_panels._call('read_thread',{'threadId':thread,'hostId':'local',
+                'itemCursor':cursor,'itemLimit':100,'includeOutputs':True,'maxOutputCharsPerItem':6000})
+            if page.get('threadId')!=thread or page.get('turnId')!=turn.get('id'):
+                return _denied(thread,'현재 턴의 입력 페이지가 일치하지 않습니다.',must_pause=True)
+            turn['items']=[*page.get('items',[]),*turn.get('items',[])]
+            candidates=[i for i in turn['items'] if i.get('type')=='userMessage' or bridge._is_delivery(i)]
+            cursor=page.get('nextItemCursor')
+        if seen:
+            head=project_panels._call('read_thread',{'threadId':thread,'hostId':'local',
+                'turnLimit':1,'itemLimit':1,'includeOutputs':False})
+            latest=sorted(head.get('turns',[]),key=lambda t:t.get('startedAt') or 0,reverse=True)
+            if head.get('thread',{}).get('id')!=thread or not latest or latest[0].get('id')!=turn.get('id'):
+                return _denied(thread,'입력 페이지 조회 중 현재 턴이 바뀌었습니다.',must_pause=True)
+            turn['status']=latest[0].get('status')
         if not candidates:return _denied(thread,'현재 턴에 사용자 입력 경계가 없습니다. 과거 턴을 대신 선택하지 않습니다.')
         for item in reversed(candidates):
             value=_input(item,hq,thread)
