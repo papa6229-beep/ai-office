@@ -3,7 +3,7 @@ import re
 import datetime
 import messenger_file_routines
 
-RUNTIME_REVISION='2026-11-17-hanbiro-office-routing-v10'
+RUNTIME_REVISION='2026-12-08-current-day-report-alias-v11'
 
 CATALOG=[
     {'id':'messenger_file_work','example':'한비로에서 “완료.xlsx”를 받아서 네이트온 “업무팀”에 보내줘','description':'현재 명시한 파일을 정확히 조회·다운로드한 뒤 지정한 기존 대화방으로 한 번 전송'},
@@ -94,10 +94,11 @@ def match(message):
     join=r'\s*(?:랑|와|과|하고|및|그리고|[·,/+])\s*'
     action=r'(?:작성(?:해줘|해|하자|하기)|써줘|(?:작업\s*)?(?:진행|실행|처리)(?:해줘|하자))'
     combined=r'(?:'+daily+join+ai+'|'+ai+join+daily+r'|일일\s*[·/+]\s*'+ai+')'
-    if re.fullmatch(r'(?:일단\s*)?(?:오늘(?:의|자)?\s*)?'+combined+r'(?:을|를)?\s*(?:검수까지\s*)?'+action,text,re.I):
+    report_day=r'(?:(?:오늘(?:의|자)?|금일)\s*)?'
+    if re.fullmatch(r'(?:일단\s*)?'+report_day+combined+r'(?:을|를)?\s*(?:검수까지\s*)?'+action,text,re.I):
         return {'id':'reports_all','args':{}}
-    if re.fullmatch(r'(?:일단\s*)?(?:오늘(?:의|자)?\s*)?(?:AI|에이아이|a\.i)\s*보고서(?:부터)?\s*(?:작성(?:해줘|해|하자|하기)|써줘)',text,re.I):return {'id':'ai_report','args':{}}
-    if re.fullmatch(r'(?:일단\s*)?(?:오늘(?:의|자)?\s*)?(?:일일\s*업무\s*보고서|일일\s*보고서|업무\s*보고서|보고서)(?:부터)?\s*(?:작성(?:해줘|해|하자|하기)|써줘)',text):return {'id':'daily_report','args':{}}
+    if re.fullmatch(r'(?:일단\s*)?'+report_day+r'(?:AI|에이아이|a\.i)\s*보고서(?:부터)?\s*(?:작성(?:해줘|해|하자|하기)|써줘)',text,re.I):return {'id':'ai_report','args':{}}
+    if re.fullmatch(r'(?:일단\s*)?'+report_day+r'(?:일일\s*업무\s*보고서|일일\s*보고서|업무\s*보고서|보고서)(?:부터)?\s*(?:작성(?:해줘|해|하자|하기)|써줘)',text):return {'id':'daily_report','args':{}}
     if re.fullmatch(r'(?:/보고서상품처리|보고서\s*상품\s*처리(?:해줘|하자)|A군\s*[→·,]?\s*B군\s*[→·,]?\s*C군\s*(?:상품\s*)?처리해줘)',text,re.I):return {'id':'daily_products','args':{}}
     if re.fullmatch(r'(?:/(?:루틴|도움말)|(?:AI\s*없이|코드로)\s*(?:처리할\s*수\s*있는\s*)?업무\s*목록(?:\s*(?:보여줘|알려줘))?)',text,re.I):return {'id':'catalog','args':{}}
     if re.fullmatch(r'(?:/업무목록|(?:오늘(?:의)?\s*)?업무\s*목록\s*(?:보여줘|조회해줘|알려줘|확인해줘))',text):return {'id':'work_list','args':{'today':text.startswith('오늘')}}
