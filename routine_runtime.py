@@ -9,7 +9,13 @@ import sqlite3
 import uuid
 
 ROOT=Path(__file__).resolve().parent
-REVISION='2026-11-04-live-followup-routines-v1'
+REVISION='2026-12-08-background-messenger-batch-v2'
+
+
+def _batch_guidance():
+    return {'entry':'messenger_send.registered', 'action':'batch',
+        'documentation':str(ROOT/'docs/messenger-batch.md'),
+        'rule':'여러 팀원에게 자료를 전달하는 복합 지시는 현재 지시로 수신자·원본 경로·SHA-256·문구를 한 번 확정한 뒤 공통 batch 실행기를 사용합니다. 업무별 임시 전송 코드를 만들지 않습니다. 이전 완료 요청을 검증용으로 재전송하지 않습니다.'}
 
 
 def guidance():
@@ -17,6 +23,7 @@ def guidance():
     return {'revision':REVISION,'python':sys.executable,'entry':str(ROOT/'routine_runtime.py'),
         'commands':['list','run --request-id 현재요청ID','run --request-id 현재요청ID --followup-id 현재추가지시ID'],
         'local_artifact_review':artifact_review.guidance(),
+        'messenger_batch':_batch_guidance(),
         'catalog':[{'id':r['id'],'example':r['example']} for r in office_routines.CATALOG],
         'rule':'등록된 업무는 이 실행기 또는 같은 이름의 공통 도구를 바로 호출합니다. 소스·설치·연결 조사는 실제 실패·변경 때만 하며 성공한 효과는 반복하지 않습니다.'}
 
@@ -43,7 +50,8 @@ def run(request_id=None, *, followup_id=None):
         return {'state':'needs_interpretation','reason':'원래 목표와 추가 지시·질문 답변을 함께 해석해 실패한 단계만 이어가세요. 전체 등록 업무를 자동 재실행하지 않았습니다.',
                 'correction_reuse':current.get('correction_reuse',{})}
     route=office_routines.match(goal)
-    if not route:return {'state':'unregistered','reason':'현재 요청 전체와 일치하는 등록 실행기가 없습니다.','model_calls':0}
+    if not route:return {'state':'unregistered','reason':'현재 요청 전체와 일치하는 등록 실행기가 없습니다.','model_calls':0,
+                         'messenger_batch':_batch_guidance()}
     folder=ROOT/'local_backups'/'registered-routines';folder.mkdir(parents=True,exist_ok=True)
     path=folder/(execution_id+'.json')
     signature=hashlib.sha256(json.dumps(route,sort_keys=True,ensure_ascii=False).encode()).hexdigest()

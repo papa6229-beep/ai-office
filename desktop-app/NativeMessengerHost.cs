@@ -28,7 +28,7 @@ namespace AemeathDesktop
         readonly TableLayoutPanel hanbiroRecovery = new TableLayoutPanel();
         readonly Button hanbiroLaunch = new Button();
         readonly SemaphoreSlim openGate = new SemaphoreSlim(1,1);
-        internal const string Revision="20261119-hanbiro-roster-search-v12";
+        internal const string Revision="20261208-hanbiro-background-launch-v13";
         string hanbiroSelection="none";
         bool hanbiroRendererVisible;
         IntPtr hanbiroPopup;
@@ -159,6 +159,7 @@ namespace AemeathDesktop
             // The regular app launch handles both startup and an existing tray instance.
             try {
                 using(var process=Process.Start(new ProcessStartInfo(app){UseShellExecute=true,
+                    Arguments=HanbiroLaunchArguments(app),
                     WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)})) { }
             } catch(System.ComponentModel.Win32Exception error) {
                 throw new InvalidOperationException("한비로톡 PC 앱을 실행하지 못했어요.",error);
@@ -173,6 +174,26 @@ namespace AemeathDesktop
                 if(Candidates(!legacy).Count>0){notice.Visible=false;return;}
             } while(elapsed.ElapsedMilliseconds<12000);
             throw new InvalidOperationException("한비로톡 대화 목록이 아직 열리지 않았어요. 잠금이나 로그인 화면을 확인해 주세요.");
+        }
+
+        static string HanbiroLaunchArguments(string app)
+        {
+            // Only this explicit user launch gets the existing loopback bridge.
+            // An already-running instance is never terminated/restarted here.
+            string version=FileVersionInfo.GetVersionInfo(app).ProductVersion;
+            if(version!="2.1.257.0"&&version!="2.1.284.0")return "";
+            string config=Path.Combine(Program.Root,".provider_runtime","messenger","hanbiro-cdp.json");
+            if(!File.Exists(config))return "";
+            try {
+                var data=new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .Deserialize<Dictionary<string,object>>(File.ReadAllText(config,Encoding.UTF8));
+                object raw;int port;
+                if(!data.TryGetValue("port",out raw)||!(raw is int))return "";
+                port=(int)raw;if(port<1024||port>65535)return "";
+                return "--remote-debugging-address=127.0.0.1 --remote-debugging-port="+port;
+            } catch(ArgumentException) { return ""; }
+            catch(IOException) { return ""; }
+            catch(UnauthorizedAccessException) { return ""; }
         }
         Image AppImage(string selected)
         {

@@ -44,12 +44,18 @@ def _room(tree, recipient):
 
 
 def _leave_room(guest, tree):
-    bar = _one(_nodes(tree, 'toolBar'), '한비로 대화방 제목 영역을 확인하지 못했어요.')
-    back = [n for n in bar if n.get('class') == 'android.widget.ImageButton'
-            and n.get('clickable') == 'true' and n.get('enabled') == 'true']
-    guest.tap(_one(back, '한비로 대화방의 목록 버튼을 확인하지 못했어요.'))
-    return guest.wait(lambda t: t if _nodes(t, 'tab_chat') and not _nodes(t, 'tv_chat_title') else None,
-                      '한비로 대화 목록으로 돌아가지 못했어요.')
+    # BACK can dismiss the keyboard first. Observe after each action instead of
+    # repeatedly tapping a stale toolbar node or waiting on the wrong screen.
+    for _ in range(2):
+        if _nodes(tree, 'list_view_chat_list') and not _nodes(tree, 'tv_chat_title'):
+            return tree
+        if not _nodes(tree, 'tv_chat_title') or not _nodes(tree, 'list_view_chat'):
+            raise ValueError('한비로 대화방이 바뀌어 목록 이동을 중단했어요.')
+        guest.call('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        tree = guest.tree()
+    if _nodes(tree, 'list_view_chat_list') and not _nodes(tree, 'tv_chat_title'):
+        return tree
+    raise ValueError('한비로 대화 목록으로 돌아가지 못했어요.')
 
 
 @contextmanager
@@ -205,12 +211,37 @@ def prepare_file(guest, recipient, path, digest):
         folders = [n for n in _document_titles(locations) if _text(n) in {'Downloads', '다운로드'}]
         guest.tap(_one(folders, 'Android Downloads 폴더를 하나로 확인하지 못했어요.'))
         tree = guest.wait(lambda t: t if _download_folder(t) else None, 'Android Downloads 폴더가 열리지 않았어요.')
-    return tree
+    return _visible_file(guest, tree, path.name)
 
 
 def _download_folder(tree):
     return any(_text(n) in {'Downloads', '다운로드'} for control in ('toolbar', 'action_bar')
                for root in _nodes(tree, control, DOCUMENTS) for n in root.iter('node'))
+
+
+def _visible_file(guest, tree, filename):
+    """Scroll only the observed Downloads list to one exact, fully visible row."""
+    for _ in range(29):
+        if not _download_folder(tree):
+            raise ValueError('확인한 Android Downloads 폴더가 바뀌었어요.')
+        listing = _one(_nodes(tree, 'dir_list', DOCUMENTS), 'Android 파일 목록을 확인하지 못했어요.')
+        bounds = list(map(int, re.findall(r'\d+', listing.get('bounds', ''))))
+        if len(bounds) != 4 or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+            raise ValueError('Android 파일 목록의 표시 영역을 확인하지 못했어요.')
+        matches = [n for n in _document_titles(tree) if _text(n) == filename and n.get('enabled') == 'true']
+        if len(matches) > 1:
+            raise ValueError('같은 파일명이 여러 개라 전송하지 않았어요.')
+        if len(matches) == 1:
+            row = list(map(int, re.findall(r'\d+', matches[0].get('bounds', ''))))
+            if len(row) == 4 and bounds[1] <= row[1] < row[3] <= bounds[3]:
+                return tree
+        # Coordinates are derived from the current list, not the Windows screen.
+        x = bounds[0] + max(1, (bounds[2] - bounds[0]) // 10)
+        height = bounds[3] - bounds[1]
+        guest.call('shell', 'input', 'swipe', str(x), str(bounds[1] + height * 9 // 10),
+                   str(x), str(bounds[1] + height // 4), '400')
+        tree = guest.tree()
+    raise ValueError('Android 파일 목록에서 정확한 원본 파일을 찾지 못했어요.')
 
 
 def _file_choice(tree, filename):

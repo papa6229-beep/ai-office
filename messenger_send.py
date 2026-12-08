@@ -3,6 +3,7 @@
 The private journal is written before dispatch. An uncertain send is not retried.
 """
 import hashlib
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import re
@@ -17,6 +18,8 @@ import file_operations as ops
 ROOT=Path(__file__).resolve().parent
 PRIVATE=ROOT/'.provider_runtime/messenger'
 ASAR=Path.home()/'AppData/Local/Programs/hanbiro-talk/resources/app.asar'
+# Reviewed installed renderer/preload protocols; readiness is checked separately.
+DIRECT_VERSIONS=frozenset({'2.1.257','2.1.284'})
 
 
 def _attachment_reader():
@@ -139,12 +142,22 @@ def _bridge(action,payload=None):
     return value
 
 
-def _android_dispatch(ident, record, action, authorize):
+def direct_ready(version=None):
+    """Read-only: never starts, restarts or focuses the user's PC client."""
+    if (version or _version()) not in DIRECT_VERSIONS:
+        return False
+    try:
+        return bool(_bridge('preflight').get('ok'))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def _android_dispatch(ident, record, action, authorize, guest=None):
     import hanbiro_guest_send as guest_send
     import task_control
 
     confirm_send = confirm_text if action == 'text' else confirm
-    with guest_send.connected() as guest:
+    with (nullcontext(guest) if guest is not None else guest_send.connected()) as guest:
         plan = json.loads(record.read_text('utf-8'))
         if plan['state'] != 'prepared':
             return confirm_send(ident)
@@ -180,10 +193,10 @@ def _android_dispatch(ident, record, action, authorize):
             if action == 'text':
                 observed = guest_send.deliver_text(guest, plan['recipient'], plan['text'], messages, before_send)
                 if observed:
-                    plan.update(state='sent', confirmed=time.time(),
-                                verification='원본 Android 한비로 개인방에서 새 발신 메시지 확인')
+                    plan.update(state='awaiting_confirmation',
+                                verification='원본 Android 개인방에서 새 발신 확인, 서버 기록 확인 대기')
                     _save(record, plan)
-                    return public(plan)
+                    return confirm_text(ident)
             else:
                 path = ops._guard(Path(plan['path']))
                 if path.stat().st_size != plan['size'] or _file_digest(path) != plan['sha256']:
@@ -205,7 +218,7 @@ def _android_dispatch(ident, record, action, authorize):
     return confirm_send(ident)
 
 
-def dispatch(ident, *, authorize=None):
+def dispatch(ident, *, authorize=None, guest=None):
     import task_control
     record=_record(ident);plan=json.loads(record.read_text('utf-8'))
     if plan['state']!='prepared':return public(plan)
@@ -215,8 +228,8 @@ def dispatch(ident, *, authorize=None):
     domain,own,peer=_recipient(plan['room'],plan['recipient'])
     if (domain,own,peer,_version())!=(plan['_domain'],plan['_own'],plan['_peer'],plan['_version']):
         raise ValueError('계정·받는 사람·앱 버전이 바뀌어 전송하지 않았어요.')
-    if authorize is not None and plan['_version'] != '2.1.257':
-        return _android_dispatch(ident, record, 'file', authorize)
+    if authorize is not None and (guest is not None or not direct_ready(plan['_version'])):
+        return _android_dispatch(ident, record, 'file', authorize, guest)
     _bridge('preflight')
     task_control.checkpoint()
     if authorize is not None:
@@ -225,7 +238,7 @@ def dispatch(ident, *, authorize=None):
         payload=dict(roomKey=plan['room'],userKeys=[peer],images=[],files=[
             dict(name=source.name,path=str(source),size=plan['size'],serverExt='ETC',duration=0,thumbBase64='')])
         # Persist before the only mutating call. Unknown completion never retries.
-        plan.update(state='dispatching',started=time.time());_save(record,plan)
+        plan.update(state='dispatching',started=time.time(),transport='pc');_save(record,plan)
         _bridge('send',payload)
         plan['state']='awaiting_confirmation';_save(record,plan)
     except Exception:
@@ -319,7 +332,7 @@ def confirm_text(ident):
     return public(plan)
 
 
-def dispatch_text(ident, *, authorize=None):
+def dispatch_text(ident, *, authorize=None, guest=None):
     import task_control
 
     record=_record(ident).parent.parent/'outgoing-text'/(ident+'.json')
@@ -327,13 +340,13 @@ def dispatch_text(ident, *, authorize=None):
     if plan['state']!='prepared':return public(plan)
     if _recipient(plan['room'],plan['recipient'])!=(plan['_domain'],plan['_own'],plan['_peer']) or _version()!=plan['_version']:
         raise ValueError('계정·받는 사람·앱 버전이 바뀌어 전송하지 않았어요.')
-    if authorize is not None and plan['_version'] != '2.1.257':
-        return _android_dispatch(ident, record, 'text', authorize)
+    if authorize is not None and (guest is not None or not direct_ready(plan['_version'])):
+        return _android_dispatch(ident, record, 'text', authorize, guest)
     _bridge('preflight')
     task_control.checkpoint()
     if authorize is not None:
         authorize()
-    plan.update(state='dispatching',started=time.time());_save(record,plan)
+    plan.update(state='dispatching',started=time.time(),transport='pc');_save(record,plan)
     try:
         _bridge('send_text',dict(roomKey=plan['room'],userKey=plan['_own'],clientId=plan['_client_id'],
                                 message=plan['text'],emoticon='',richFormat=''))
@@ -359,7 +372,7 @@ def registered(action, recipient, *, db=None, request_id=None, **payload):
     try:
         result = subprocess.run([str(_runtime()), '-X', 'utf8', str(Path(__file__).resolve())],
                                 input=json.dumps(request, ensure_ascii=False), text=True,
-                                encoding='utf-8', capture_output=True, timeout=350,
+                                encoding='utf-8', capture_output=True, timeout=1800 if action=='batch' else 350,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except subprocess.TimeoutExpired:
         raise ValueError('한비로 전용 실행기 응답이 지연됐어요. 발신 기록을 확인하기 전에는 같은 요청을 다시 보내지 않아요.') from None
@@ -378,6 +391,12 @@ def _registered_action(request):
     from messenger_file_routines import _authorize_send
 
     action, recipient = request['action'], request['recipient']
+    if action in {'batch', 'batch_status'}:
+        import messenger_batch
+        if action == 'batch_status':
+            return messenger_batch.status(request['request_id'])
+        messenger_batch.prepare(request['request_id'], request['jobs'], db=request['db'])
+        return messenger_batch.run(request['request_id'], db=request['db'])
     if action == 'recent':
         room = private_room(recipient)
         domain, own, _ = _recipient(room, recipient)
