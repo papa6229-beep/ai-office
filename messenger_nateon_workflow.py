@@ -62,8 +62,8 @@ def authorized(text, args):
     return bool(re.search(re.escape(args['recipient']) + r'(?:\s*님)?(?:에게|한테)\s*(?:해당\s*)?(?:파일[을를]?\s*)?(?:전달해|전달하고|보내줘|보내고|보내\s*줘|전송해)', text))
 
 
-def _shell(guest, text):
-    return guest.call('shell', '-T', 'sh', '-s', data=(text + '\n').encode()).strip()
+def _shell(guest, text, *, timeout=12):
+    return guest.call('shell', '-T', 'sh', '-s', data=(text + '\n').encode(), timeout=timeout).strip()
 
 
 def _stored(guest, name):
@@ -168,7 +168,7 @@ def _receive(guest, item, incoming, save, authorize, tree):
         item['receive_state'] = 'pending'
         save()
         return None
-    digest = _shell(guest, 'sha256sum ' + shlex.quote(remote)).split()[0]
+    digest = _shell(guest, 'sha256sum ' + shlex.quote(remote), timeout=180).split()[0]
     destination = Path(incoming) / name
     if destination.exists() and sender._file_digest(destination) != digest:
         raise ValueError('수신 폴더에 같은 이름의 다른 파일이 있어 덮어쓰지 않았어요.')
