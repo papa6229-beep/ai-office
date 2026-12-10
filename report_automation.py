@@ -454,7 +454,7 @@ def _replace_receipt(temporary,target):
     replace(temporary,target)
 
 
-def _run_report(db, endpoint=None, *, inputs=None, day=None, products_only=False, emit=lambda text:None, request_id=None, product_ids=None):
+def _run_report(db, endpoint=None, *, inputs=None, day=None, products_only=False, emit=lambda text:None, request_id=None, product_ids=None, space_id=None):
     """Trusted entrypoint shared by direct execution and the no-model chat routine."""
     from ego_report_session import Session
     import task_control
@@ -481,7 +481,7 @@ def _run_report(db, endpoint=None, *, inputs=None, day=None, products_only=False
     try:
         import product_image_review
         product_image_review.available()
-        with Session(db,request_id,folder) as context:
+        with Session(db,request_id,folder,space_id=space_id) as context:
             result['space_id']=context.space_id
             persist('result.json',result)
             if not products_only:
@@ -538,13 +538,13 @@ class ProductRunLock:
         finally:self.handle.close()
 
 
-def run(db, endpoint=None, *, inputs=None, day=None, products_only=False, emit=lambda text:None, request_id=None, product_ids=None):
+def run(db, endpoint=None, *, inputs=None, day=None, products_only=False, emit=lambda text:None, request_id=None, product_ids=None, space_id=None):
     if product_ids is not None:
         if not isinstance(product_ids,(list,tuple,set)) or not product_ids or not all(isinstance(i,str) and re.fullmatch(r'\d+',i) for i in product_ids):
             raise ValueError('재검수할 정확한 상품 ID 목록이 필요합니다.')
         product_ids=set(product_ids)
     with ProductRunLock():
-        return _run_report(db,inputs=inputs,day=day,products_only=products_only,emit=emit,request_id=request_id,product_ids=product_ids)
+        return _run_report(db,inputs=inputs,day=day,products_only=products_only,emit=emit,request_id=request_id,product_ids=product_ids,space_id=space_id)
 
 
 def run_inspection(db, endpoint, *, emit=lambda text:None, observe=lambda event:None, sms_reader=None):
