@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 import file_operations
 import nateon_guest
+import messenger_runtime as runtime
 import task_control
 
 
@@ -76,15 +77,17 @@ class Guest:
         return result.stdout if binary else result.stdout.decode('utf-8', 'replace')
 
     def tree(self):
+        # One ADB process per snapshot instead of dump + cat + rm processes.
+        # Keep the full hierarchy: compressed dumps can drop identity containers.
+        path = '/data/local/tmp/aemeath-nateon-' + uuid4().hex + '.xml'
+        script = ('if uiautomator dump ' + path + ' >/dev/null 2>&1; then cat ' + path
+                  + '; fi\nrm -f ' + path + '\n')
         try:
-            self.call('shell', 'uiautomator', 'dump', self.dump_path)
-            raw = self.call('shell', 'cat', self.dump_path)
+            with runtime.stage('android_ui_snapshot'):
+                raw = self.call('shell', '-T', 'sh', '-s', data=script.encode())
             return ET.fromstring(raw)
         except (ValueError, ET.ParseError):
             return ET.Element('unavailable')
-        finally:
-            # UI snapshots stay in the guest and are removed after each read.
-            self.call('shell', 'rm', '-f', self.dump_path)
 
     def wait(self, find, message, seconds=12):
         deadline = time.monotonic() + seconds
@@ -226,7 +229,12 @@ def _open_chat(guest, room):
         guest.tap(tab)
         tree = guest.tree()
     if _id(tree, NATE + ':id/message_room_list') is not None:
-        guest.tap(_room_from_list(guest, room))
+        # Some official versions omit every room row from accessibility XML.
+        # Use the existing exact full-title/member-count OCR once in that case.
+        if not any(n.get('resource-id') == NATE + ':id/msgroom_title' for n in tree.iter('node')):
+            guest.room_from_pixels(room)
+        else:
+            guest.tap(_room_from_list(guest, room))
     elif _id(tree, NATE + ':id/tab_main') is not None:
         guest.room_from_pixels(room)
     else:

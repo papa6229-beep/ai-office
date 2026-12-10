@@ -66,7 +66,7 @@ def run(request_id=None, *, followup_id=None):
     except FileExistsError:
         old=json.loads(path.read_text(encoding='utf-8'))
         if old.get('signature')!=signature:raise ValueError('같은 요청의 등록 업무가 변경됐어요.')
-        if route['id']=='messenger_file_workflow' and old.get('state') in {'partial','uncertain'}:
+        if route['id'] in {'messenger_file_workflow','messenger_nateon_workflow'} and old.get('state') in {'partial','uncertain'}:
             # Only this durable pipeline reconciles existing steps; never replay running/finished work.
             initial=dict(old,state='running',resumed=True)
         else:return dict(old,replayed=True,automatic_retry=False)

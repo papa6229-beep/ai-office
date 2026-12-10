@@ -10,6 +10,7 @@ from uuid import uuid4
 import nateon_guest
 from nateon_file_send import Guest
 import task_control
+import messenger_runtime as runtime
 
 
 PACKAGE = 'com.hanbiro.globalmessenger_v2'
@@ -189,9 +190,10 @@ def draft_text(guest, recipient, text):
                       '한비로 입력란의 메시지 내용이 원문과 일치하지 않아요.')
 
 
-def prepare_file(guest, recipient, path, digest):
-    tree = open_room(guest, recipient)
-    guest.stage(path, digest)
+def prepare_file(guest, recipient, path, digest, *, room_tree=None):
+    tree = room_tree if room_tree is not None and _room(room_tree, recipient) else open_room(guest, recipient)
+    with runtime.stage('android_stage_file'):
+        guest.stage(path, digest)
     more = _one(_nodes(tree, 'kb_imb_more_menu'), '한비로 첨부 메뉴를 확인하지 못했어요.')
     guest.tap(more)
     tree = guest.tree()
@@ -329,11 +331,13 @@ def deliver_text(guest, recipient, text, original_messages, before_send):
 
 
 def deliver_file(guest, recipient, path, digest, original_messages, before_send):
-    original = open_room(guest, recipient)
+    with runtime.stage('android_open_room'):
+        original = open_room(guest, recipient)
     _match_original_room(original, original_messages)
     baseline = outgoing_matches(original, recipient, path.name, control='tc_name_file')
     try:
-        tree = prepare_file(guest, recipient, path, digest)
+        with runtime.stage('android_prepare_picker'):
+            tree = prepare_file(guest, recipient, path, digest, room_tree=original)
         row = _file_choice(tree, path.name)
         # Android may attach and send immediately when a document is selected.
         before_send()

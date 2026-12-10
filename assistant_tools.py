@@ -100,6 +100,8 @@ _SPECS = {
     'messenger_nateon_send_file': ('external','사용자가 현재 /네이트온전송 명령에 직접 지정한 절대경로와 정확한 원본 대화방에만 파일 한 개를 보냅니다. 새 발신 기록을 확인할 때만 완료로 표시합니다. 다른 전송이나 재시도에 사용하지 않습니다.',{'path':_string(maxLengthOverride=600),'room':_string(maxLengthOverride=160)},['path','room']),
     'messenger_file_workflow': ('external','현재 원문 전체에 일치하는 최신 완료첨부 수신·기존 담당자 완료폴더 정리·지정방 전달을 한 작업으로 실행합니다. 오래된 캐시·불일치 작업·불확실한 발신은 중단합니다.',
         {'sender':_string(maxLengthOverride=40),'query':_string(maxLengthOverride=100),'target':_string(enum=['hanbiro','nateon']),'recipient':_string(maxLengthOverride=160)},['sender','query','target','recipient']),
+    'messenger_nateon_workflow': ('external','현재 원문에 지정한 네이트온 단체방 파일을 받아 지정 직원의 한비로 개인방으로 한 번 보내고, 확정된 발신만 전달완료 폴더로 정리합니다. 불확실한 수신·발신은 원장으로 대조하며 재전송하지 않습니다.',
+        {'query':_string(maxLengthOverride=140),'recipient':_string(maxLengthOverride=40)},['query','recipient']),
     'messenger_file_work': ('external','현재 사용자 문장에서 정확히 지정한 파일과 대화방에 대한 등록 업무입니다. 한비로 첨부 수신과 한비로 개인방 또는 네이트온 방으로 파일 전송을 기존 연결로 처리합니다. 실제 현재 지시 전체가 일치해야 하며 미확인 발신은 반복하지 않습니다.',
                             {'source':_string(enum=['saved','hanbiro']),'file':_string(maxLengthOverride=600),'sender':_string(maxLengthOverride=40),
                              'target':_string(enum=['hanbiro','nateon']),'recipient':_string(maxLengthOverride=160)},['source','file','sender','target','recipient']),
@@ -754,6 +756,16 @@ class ToolRegistry:
                 raise ValueError('현재 채팅에 파일과 수신 방을 지정한 /네이트온전송 명령이 필요해요.')
             sent=nateon_file_send.send_file(c.get('root_request_id') or c['request_id'],a['room'],a['path'])
             return _ok(f"네이트온에서 {sent['filename']}의 새 발신 기록을 확인했어요.",sent)
+        if name=='messenger_nateon_workflow':
+            import messenger_nateon_workflow
+            if not messenger_nateon_workflow.authorized(c.get('user_goal',''),a):
+                raise ValueError('현재 원문의 네이트온 수신 파일과 수신자가 일치해야 해요.')
+            result=messenger_nateon_workflow.registered(self.db_path,c.get('root_request_id') or c['request_id'],a)
+            if result['state']=='completed':
+                return _ok('파일 수신·한비로 전달·전달완료 폴더 정리를 확인했어요. '+result['item']['filed_path'],result)
+            if result['state']=='manual_delivery':
+                return _ok('이미지 자료는 직접 전달하지 않아요. 원본 경로: '+result['original_path'],result)
+            return {'status':'error','message':'남은 수신·전달 단계가 있어요. 이미 성공한 단계는 반복하지 않습니다.','data':result}
         if name=='messenger_file_workflow':
             import office_routines,messenger_file_workflow
             route=office_routines.match(c.get('user_goal',''))
