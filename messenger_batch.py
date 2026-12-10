@@ -184,7 +184,10 @@ def run(request_id, *, db, confirmation_seconds=12):
                         # No-progress file selection cannot be repaired by waiting on PC cache.
                         failed_selection = current.get('transport') == 'android' and kind == 'file' and current.get('phase') in {
                             'picker_not_closed','native_upload_error','upload_not_observed'}
-                        deadline = time.monotonic() + (0 if failed_selection else confirmation_seconds)
+                        wait_seconds=confirmation_seconds
+                        if current.get('phase')=='native_uploading':
+                            wait_seconds=max(wait_seconds,min(300,20+current.get('size',0)/(1024*1024)))
+                        deadline = time.monotonic() + (0 if failed_selection else wait_seconds)
                         while current['state'] in {'awaiting_confirmation', 'dispatching', 'unknown'}:
                             authorize()
                             current = confirm(ident)

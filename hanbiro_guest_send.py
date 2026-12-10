@@ -290,7 +290,7 @@ def _horizontal(node):
     return tuple(map(int, match.groups())) if match else (0, 0)
 
 
-def outgoing_matches(tree, recipient, text, control='tc_txt_msg'):
+def outgoing_matches(tree, recipient, text, control='tc_txt_msg', allow_progress=False):
     if not _room(tree, recipient):
         return 0
     listing = _nodes(tree, 'list_view_chat')[0]
@@ -301,7 +301,7 @@ def outgoing_matches(tree, recipient, text, control='tc_txt_msg'):
         and any(left < right and _horizontal(n)[0] > left + (right - left) * 0.6
                 for n in _nodes(row, 'tc_footer_time'))
         and not _nodes(row, 'tc_name_user')
-        and not any(any(word in n.get('resource-id', '').lower() for word in ('retry', 'error', 'fail', 'progress'))
+        and not any(any(word in n.get('resource-id', '').lower() for word in (('retry','error','fail') if allow_progress else ('retry','error','fail','progress')))
                     for n in row.iter('node'))
         for row in listing)
 
@@ -354,6 +354,9 @@ def deliver_file(guest, recipient, path, digest, original_messages, before_send)
             if outgoing_matches(tree, recipient, path.name, control='tc_name_file') == baseline + 1:
                 return dict(observed=True, phase='native_file_observed',
                             verification='Android 원본 개인방에서 새 첨부 완료 표시 확인; 계정 기록 대조 대기')
+            if outgoing_matches(tree, recipient, path.name, control='tc_name_file', allow_progress=True) == baseline + 1:
+                return dict(observed=False,started=True,phase='native_uploading',
+                            verification='Android 원본 개인방에서 새 첨부 업로드 진행 표시 확인; 계정 완료 기록 대기')
             failures = [n for n in tree.iter('node') if n.get('package') == PACKAGE
                         and any(word in n.get('resource-id','').lower() for word in ('retry','error','fail'))]
             if failures:

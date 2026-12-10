@@ -217,6 +217,7 @@ def _android_dispatch(ident, record, action, authorize, guest=None):
                 with runtime.stage('android_file_selection'):
                     observation = guest_send.deliver_file(guest, plan['recipient'], path, plan['sha256'], messages, before_send)
                 plan['_native_observed'] = bool(observation.get('observed'))
+                plan['_native_started'] = bool(observation.get('started'))
                 plan['phase'] = observation['phase']
                 plan['verification'] = observation['verification']
                 plan['timings'] = runtime.metrics()
@@ -296,7 +297,7 @@ def confirm(ident):
     if len(matches)==1:
         message=matches[0];detail=message['messageDetail']
         if not message.get('isSending') and not message.get('isPending') and detail.get('httpServerFileName'):
-            if plan.get('transport') == 'android' and not plan.get('_native_observed'):
+            if plan.get('transport') == 'android' and not (plan.get('_native_observed') or plan.get('_native_started')):
                 plan.update(state='unknown', phase='unattributed_account_record',
                             verification='계정 발신 기록은 있지만 자동화의 첨부 완료 관찰이 없어 수동 발신과 구분하지 못했어요. 재전송하지 않습니다.')
                 _save(record,plan)
