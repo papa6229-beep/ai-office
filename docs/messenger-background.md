@@ -348,3 +348,27 @@ launch; current Office/Hanbiro were not restarted. Native receipts and the
 previous source/executable are under local_backups/messenger-hanbiro-renderer-20261029/
 and the native bin backup. User relaunch, actual show/restore execution,
 first-open rendering and click/IME verification remain outstanding.
+
+
+## 통합메신저에서 PC 앱 직접 시작 (2026-12-10)
+
+사용자가 통합메신저에서 앱을 선택하면 미리 실행한 PC 창이 없어도 설치된
+한비로·네이트온·비트윈·카카오톡을 직접 시작하고 원본 창을 연결한다.
+백그라운드 알림 수집·타이머는 이 시작 경로를 호출하지 않는다. 사용자 선택 시
+Office/해당 메신저가 활성 상태인지 확인하며, 이미 실행 중인 앱은 강제 종료하지 않는다.
+기존 창이 있으면 재사용하고, 새 실행은 설치EXE를 자체 폴더에서 직접 실행한다.
+개인 대화·초안·창 복원 경로를 유지한다. 시작 오류의 실제 Windows 코드를 기록한다.
+업데이터가 실행파일 버전을 바꾸고 프로세스가 사라진 경우에만 한 번 시작을 이어간다.
+
+Native revision `20261210-explicit-client-cold-start-v14`를 컴파일하고 기존 실행본을
+보관한 뒤 설치했다. 사용자가 에이메스를 다시 열고 한비로가 열린다고 확인했다.
+실제 native receipt는 v14/attached/list/native_ready=true/창1개이며 연결2111ms다.
+이 수치는 이미 시작된 프로세스의 표시 연결시간이며 전체 콜드스타트 성능은 아니다.
+나머지3앱은 설치경로와 공통 시작 코드 확인·컴파일까지 확인했고 개별 새 실행 UI는 미확인이다.
+
+이번 시작 중 설치된 한비로가2.1.288로 업데이트됐다. 이 버전은 기존 loopback
+디버깅 옵션으로 시작하면 즉시 종료(exit1)했고, 옵션 없는 일반 시작은 유지됐다.
+따라서 이 버전을 직접발신 지원목록에 추가하지 않으며 정상 UI 실행에는 옵션을
+전달하지 않는다.2.1.257/2.1.284의 기존 검토된 옵션은 유지한다.
+2.1.288의 PC 직접발신 지원은 별도 검증 전이며 Android 경로와 구별한다.
+기존 완료자료 재발신이나 제3자 앱 소스·보안 설정 변경은 하지 않았다.

@@ -28,7 +28,7 @@ namespace AemeathDesktop
         readonly TableLayoutPanel hanbiroRecovery = new TableLayoutPanel();
         readonly Button hanbiroLaunch = new Button();
         readonly SemaphoreSlim openGate = new SemaphoreSlim(1,1);
-        internal const string Revision="20261208-hanbiro-background-launch-v13";
+        internal const string Revision="20261210-explicit-client-cold-start-v14";
         string hanbiroSelection="none";
         bool hanbiroRendererVisible;
         IntPtr hanbiroPopup;
@@ -144,41 +144,67 @@ namespace AemeathDesktop
             finally { hanbiroLaunch.Enabled=true; }
         }
 
-        async Task WaitForHanbiroWindow(int request)
+        // Called only by the explicit native selection. Background collectors never launch clients.
+        async Task WaitForClientWindow(int request)
         {
-            string app=Executable("hanbiro");
-            if(!File.Exists(app))throw new FileNotFoundException("설치된 한비로톡 PC 앱을 찾지 못했어요.");
-            bool legacy=FileVersionInfo.GetVersionInfo(app).ProductVersion=="2.1.257.0";
-            if(Candidates(!legacy).Count>0)return;
-
+            string selected=source,app=Executable(selected);
+            if(String.IsNullOrEmpty(app)||!File.Exists(app))
+                throw new FileNotFoundException("설치된 "+Label(selected)+" PC 앱을 찾지 못했어요.");
+            ScanPids();
+            bool visibleOnly=selected=="hanbiro";
+            if(Candidates(visibleOnly).Count>0)return;
             uint foregroundPid;
             Win.GetWindowThreadProcessId(Win.GetForegroundWindow(),out foregroundPid);
             if(foregroundPid!=(uint)Process.GetCurrentProcess().Id&&!allowedPids.Contains((int)foregroundPid))
-                throw new InvalidOperationException("에이메스에서 한비로를 선택하면 PC 대화 목록을 열어요.");
-            ShowNotice("한비로톡 대화 목록을 열고 있어요.");
-            // The regular app launch handles both startup and an existing tray instance.
-            try {
-                using(var process=Process.Start(new ProcessStartInfo(app){UseShellExecute=true,
-                    Arguments=HanbiroLaunchArguments(app),
-                    WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)})) { }
-            } catch(System.ComponentModel.Win32Exception error) {
-                throw new InvalidOperationException("한비로톡 PC 앱을 실행하지 못했어요.",error);
-            }
-
+                throw new InvalidOperationException("에이메스에서 "+Label(selected)+"를 선택하면 PC 앱을 열어요.");
+            ShowNotice(Label(selected)+" PC 앱을 열고 있어요.");
+            string priorVersion=FileVersionInfo.GetVersionInfo(app).ProductVersion;
+            LaunchClient(selected,app,selected=="hanbiro"?HanbiroLaunchArguments(app):"");
+            bool updateRetried=false;
             var elapsed=Stopwatch.StartNew();
             do {
-                await Task.Delay(250);
-                if(request!=generation||disposed||!shade.Visible)
+                await Task.Delay(200);
+                if(request!=generation||disposed||!shade.Visible||source!=selected)
                     throw new OperationCanceledException("메신저 창을 닫았어요.");
                 ScanPids();
-                if(Candidates(!legacy).Count>0){notice.Visible=false;return;}
-            } while(elapsed.ElapsedMilliseconds<12000);
-            throw new InvalidOperationException("한비로톡 대화 목록이 아직 열리지 않았어요. 잠금이나 로그인 화면을 확인해 주세요.");
+                if(Candidates(visibleOnly).Count>0){notice.Visible=false;return;}
+                // An updater can replace the executable and exit. Resume once only after
+                // observing both a changed installed version and no remaining client process.
+                if(!updateRetried&&allowedPids.Count==0&&File.Exists(app)
+                    &&FileVersionInfo.GetVersionInfo(app).ProductVersion!=priorVersion) {
+                    updateRetried=true;
+                    LaunchClient(selected,app,selected=="hanbiro"?HanbiroLaunchArguments(app):"");
+                }
+            } while(elapsed.ElapsedMilliseconds<20000);
+            throw new InvalidOperationException(Label(selected)+" 실행을 요청했지만 대화 목록이 아직 열리지 않았어요. 로그인·업데이트 창을 확인해 주세요.");
+        }
+
+        internal static int LaunchClient(string selected,string app,string arguments)
+        {
+            if(!Known(selected)||selected=="messengers"||!AllowedPath(selected,app)||!File.Exists(app))
+                throw new InvalidOperationException("설치된 메신저 실행 경로를 확인해 주세요.");
+            // Execute the installed EXE directly with its own directory. Do not depend
+            // on ShellExecute associations or inherit the Office working directory.
+            // This is the user-selected interactive app, not a background helper.
+            // Hidden startup keeps the roster unavailable to native attachment.
+            try {
+                var start=new ProcessStartInfo(app) {
+                    UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Normal,
+                    WorkingDirectory=Path.GetDirectoryName(app),Arguments=arguments??""
+                };
+                using(var process=Process.Start(start)) {
+                    if(process==null)throw new InvalidOperationException("메신저 시작 결과를 확인하지 못했어요.");
+                    return process.Id;
+                }
+            } catch(System.ComponentModel.Win32Exception error) {
+                throw new InvalidOperationException(Label(selected)+" PC 앱을 시작하지 못했어요. (Windows 오류 "+error.NativeErrorCode+")",error);
+            }
         }
 
         static string HanbiroLaunchArguments(string app)
         {
-            // Only this explicit user launch gets the existing loopback bridge.
+            // Only reviewed working versions get the existing loopback bridge.
+            // 2.1.288 exits immediately with these flags; launch it normally.
             // An already-running instance is never terminated/restarted here.
             string version=FileVersionInfo.GetVersionInfo(app).ProductVersion;
             if(version!="2.1.257.0"&&version!="2.1.284.0")return "";
@@ -356,7 +382,7 @@ namespace AemeathDesktop
                 fittedBounds=Rectangle.Empty;
                 if(source=="hanbiro") {
                     hanbiroSelection="opening_list";
-                    if(windows.Count==0)await WaitForHanbiroWindow(request);
+                    if(windows.Count==0)await WaitForClientWindow(request);
                     await SelectHanbiro(client,item,request);
                     Fit();if(!client.NativeVisible)await RevealHanbiro(request);await EnsurePresented(request);
                     if(hanbiroPopup!=IntPtr.Zero)PresentHanbiroPopup(hanbiroPopup);
@@ -369,9 +395,8 @@ namespace AemeathDesktop
                 }
                 var candidates=Candidates(false);
                 if(candidates.Count==0) {
-                    // A client's own startup/second-instance handler may call
-                    // focus() even when launched hidden. Never do that here.
-                    throw new InvalidOperationException(Label(source)+" PC 원본 창이 실행되어 있지 않아요. 화면 전환을 막기 위해 자동 실행하지 않았어요.");
+                    await WaitForClientWindow(request);
+                    candidates=Candidates(false);
                 }
                 await Task.Yield();
                 if(request!=generation||disposed)throw new OperationCanceledException("메신저 연결을 취소했어요.");
@@ -385,6 +410,7 @@ namespace AemeathDesktop
             } catch(Exception error) {
                 if(!disposed&&!(error is OperationCanceledException)) {
                     watch.Stop();
+                    SaveLaunchFailure(error);
                     bool restored=true;
                     if(source=="hanbiro") {
                         restored=RestoreHanbiroAfterFailure();
@@ -802,6 +828,19 @@ namespace AemeathDesktop
             shade.Visible=false; source=null;
             SaveReceipt("closed");
             return true;
+        }
+        void SaveLaunchFailure(Exception error)
+        {
+            try {
+                Exception root=error;while(root.InnerException!=null)root=root.InnerException;
+                var win32=root as System.ComponentModel.Win32Exception;
+                string folder=Path.Combine(Program.Root,"local_backups","desktop-app");Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder,"native-messenger-launch-error.json"),
+                    new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new {
+                        revision=Revision,source=source,error_type=root.GetType().Name,
+                        windows_error=win32==null?(int?)null:win32.NativeErrorCode,
+                        message=error.Message,at_utc=DateTime.UtcNow.ToString("o")}),Encoding.UTF8);
+            } catch { }
         }
         void SaveReceipt(string state)
         {
