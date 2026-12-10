@@ -32,6 +32,11 @@ def _latest(records, key, sequence):
 
 
 def _storage():
+    import messenger_runtime
+    return messenger_runtime.snapshot(PROFILE, _read_storage)
+
+
+def _read_storage():
     from ccl_chromium_reader import ccl_chromium_indexeddb as idb
     from ccl_chromium_reader import ccl_chromium_localstorage as local
     cfg = json.loads((PROFILE / 'config.json').read_text('utf-8'))

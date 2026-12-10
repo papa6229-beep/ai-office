@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 
 ROOT=Path(__file__).resolve().parent
-REVISION='2026-12-08-background-messenger-batch-v2'
+REVISION='2026-12-10-durable-file-workflow-v3'
 
 
 def _batch_guidance():
@@ -66,7 +66,10 @@ def run(request_id=None, *, followup_id=None):
     except FileExistsError:
         old=json.loads(path.read_text(encoding='utf-8'))
         if old.get('signature')!=signature:raise ValueError('같은 요청의 등록 업무가 변경됐어요.')
-        return dict(old,replayed=True,automatic_retry=False)
+        if route['id']=='messenger_file_workflow' and old.get('state') in {'partial','uncertain'}:
+            # Only this durable pipeline reconciles existing steps; never replay running/finished work.
+            initial=dict(old,state='running',resumed=True)
+        else:return dict(old,replayed=True,automatic_retry=False)
     result=initial
     try:
         client_id=None

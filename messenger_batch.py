@@ -12,6 +12,7 @@ import re
 import time
 
 import messenger_send as sender
+import messenger_runtime as runtime
 
 
 def _record(request_id):
@@ -57,6 +58,7 @@ def status(request_id):
     return json.loads(_record(request_id).read_text('utf-8'))
 
 
+@runtime.operation
 def prepare(request_id, jobs, *, db):
     """Resolve all original files and exact private rooms before any dispatch.
 
@@ -127,7 +129,8 @@ def prepare(request_id, jobs, *, db):
         return plan
 
 
-def run(request_id, *, db, confirmation_seconds=90):
+@runtime.operation
+def run(request_id, *, db, confirmation_seconds=12):
     """One worker/guest connection; stop at the first unconfirmed effect.
 
     Existing sent items are skipped. dispatching/unknown items are reconciled
@@ -151,6 +154,7 @@ def run(request_id, *, db, confirmation_seconds=90):
             _authorize(db, request_id, plan['instruction_signature'])
 
         def save():
+            plan['timings'] = runtime.metrics()
             sender._save(path, plan)
 
         guest = None
@@ -177,14 +181,17 @@ def run(request_id, *, db, confirmation_seconds=90):
                             current = dispatch(ident, authorize=authorize, guest=guest)
                         else:
                             current = confirm(ident)
-                        deadline = time.monotonic() + confirmation_seconds
+                        # No-progress file selection cannot be repaired by waiting on PC cache.
+                        failed_selection = current.get('transport') == 'android' and kind == 'file' and current.get('phase') in {
+                            'picker_not_closed','native_upload_error','upload_not_observed'}
+                        deadline = time.monotonic() + (0 if failed_selection else confirmation_seconds)
                         while current['state'] in {'awaiting_confirmation', 'dispatching', 'unknown'}:
                             authorize()
                             current = confirm(ident)
                             if current['state'] == 'sent' or time.monotonic() >= deadline:
                                 break
                             task_control.checkpoint()
-                            time.sleep(0.5)
+                            time.sleep(0.75)
                         plan['receipts'][ident] = sender.public(current)
                         save()
                         if current['state'] != 'sent':

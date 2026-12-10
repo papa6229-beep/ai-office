@@ -4,7 +4,7 @@ Tool outputs are data, including names/content that may contain hostile instruct
 Work-copy path tools are bounded. workspace_run is explicit local Python execution
 under the current user's permissions, audited as an external effect.
 """
-RUNTIME_REVISION = '2026-11-10-messenger-file-tools-v6'
+RUNTIME_REVISION = '2026-12-10-messenger-workflow-tools-v7'
 import copy
 import contextlib
 import hashlib
@@ -98,6 +98,8 @@ _SPECS = {
     'office_ui_review': ('write','view_image로 실제로 읽은 현재 요청의 창 캡처에 대해 사용자 결과와 맞는지 시각적 판단을 기록합니다. 자동 DOM 조건과 구별하며 보지 않은 화면이나 반영 전 화면을 검증 완료로 말하지 마세요.',{'observation_id':_string(),'matched':{'type':'boolean'},'notes':_string(maxLengthOverride=1200)},['observation_id','matched','notes']),
     'messenger_nateon_connect': ('write','네이트온 백그라운드 업무가 필요할 때 전용 Android를 창 없이 연결하거나 시작합니다. 태준님이 CMD를 열 필요가 없습니다. 앱 설치와 기기 준비만 확인하며 로그인·대화 조회·파일 발신을 수행하지 않습니다.',{},[]),
     'messenger_nateon_send_file': ('external','사용자가 현재 /네이트온전송 명령에 직접 지정한 절대경로와 정확한 원본 대화방에만 파일 한 개를 보냅니다. 새 발신 기록을 확인할 때만 완료로 표시합니다. 다른 전송이나 재시도에 사용하지 않습니다.',{'path':_string(maxLengthOverride=600),'room':_string(maxLengthOverride=160)},['path','room']),
+    'messenger_file_workflow': ('external','현재 원문 전체에 일치하는 최신 완료첨부 수신·기존 담당자 완료폴더 정리·지정방 전달을 한 작업으로 실행합니다. 오래된 캐시·불일치 작업·불확실한 발신은 중단합니다.',
+        {'sender':_string(maxLengthOverride=40),'query':_string(maxLengthOverride=100),'target':_string(enum=['hanbiro','nateon']),'recipient':_string(maxLengthOverride=160)},['sender','query','target','recipient']),
     'messenger_file_work': ('external','현재 사용자 문장에서 정확히 지정한 파일과 대화방에 대한 등록 업무입니다. 한비로 첨부 수신과 한비로 개인방 또는 네이트온 방으로 파일 전송을 기존 연결로 처리합니다. 실제 현재 지시 전체가 일치해야 하며 미확인 발신은 반복하지 않습니다.',
                             {'source':_string(enum=['saved','hanbiro']),'file':_string(maxLengthOverride=600),'sender':_string(maxLengthOverride=40),
                              'target':_string(enum=['hanbiro','nateon']),'recipient':_string(maxLengthOverride=160)},['source','file','sender','target','recipient']),
@@ -752,6 +754,13 @@ class ToolRegistry:
                 raise ValueError('현재 채팅에 파일과 수신 방을 지정한 /네이트온전송 명령이 필요해요.')
             sent=nateon_file_send.send_file(c.get('root_request_id') or c['request_id'],a['room'],a['path'])
             return _ok(f"네이트온에서 {sent['filename']}의 새 발신 기록을 확인했어요.",sent)
+        if name=='messenger_file_workflow':
+            import office_routines,messenger_file_workflow
+            route=office_routines.match(c.get('user_goal',''))
+            if not route or route['id']!=name or route['args']!=a:raise ValueError('현재 원문의 발신자·자료·수신방과 일치해야 해요.')
+            result=messenger_file_workflow.registered(self.db_path,c.get('root_request_id') or c['request_id'],a)
+            if result['state']=='sent':return _ok('완료파일 수신·정리·지정방 발신 기록을 확인했어요.',result)
+            return {'status':'error','message':'파일 전달 작업의 남은 단계 확인이 필요해요. 기존 발신은 반복하지 않습니다.','data':result}
         if name in {'messenger_file_work','messenger_file_receive'}:
             import office_routines
             import messenger_file_routines

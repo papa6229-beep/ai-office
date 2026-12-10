@@ -50,7 +50,8 @@ def installed_hanbiro():
 def presentation_settings():
     root = Path(__file__).resolve().parent
     app, version = installed_hanbiro()
-    if version != '2.1.257':
+    from messenger_send import DIRECT_VERSIONS
+    if version not in DIRECT_VERSIONS:
         raise ValueError('업데이트된 한비로톡은 PC 원본 창에서 이용해 주세요. 통합 화면 연결을 확인 중이에요.')
     cfg = json.loads((root / '.provider_runtime/messenger/hanbiro-cdp.json').read_text('utf-8-sig'))
     port = cfg.get('port')

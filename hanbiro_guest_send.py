@@ -247,8 +247,35 @@ def _visible_file(guest, tree, filename):
 def _file_choice(tree, filename):
     if not _download_folder(tree):
         raise ValueError('확인한 Android Downloads 폴더가 바뀌었어요.')
-    return _one([n for n in _document_titles(tree) if _text(n) == filename
-                 and n.get('enabled') == 'true'], 'Android 파일 선택기에서 원본 파일명을 하나로 확인하지 못했어요.')
+    choice = _one([n for n in _document_titles(tree) if _text(n) == filename
+                   and n.get('enabled') == 'true'], 'Android 파일 선택기에서 원본 파일명을 하나로 확인하지 못했어요.')
+    listing = _one(_nodes(tree, 'dir_list', DOCUMENTS), 'Android 파일 목록을 확인하지 못했어요.')
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    row = choice
+    while row in parents and parents[row] is not listing:
+        row = parents[row]
+    if parents.get(row) is not listing:
+        raise ValueError('선택한 파일의 목록 행을 확인하지 못했어요.')
+    def bounds(node):
+        value = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
+        if len(value) != 4:
+            raise ValueError('파일 선택 영역을 확인하지 못했어요.')
+        return value
+    left, top, right, bottom = bounds(listing)
+    # DocumentsUI can lay its first row underneath the collapsing toolbar.
+    # The filename's center then hits the toolbar instead of selecting a file.
+    for toolbar in _nodes(tree, 'toolbar', DOCUMENTS):
+        x1, y1, x2, y2 = bounds(toolbar)
+        if x1 < right and left < x2 and y1 <= top < y2:
+            top = y2
+    x1, y1, x2, y2 = bounds(row)
+    # Keep the tap horizontally on the filename, away from preview controls.
+    label_left, _, label_right, _ = bounds(choice)
+    x1, x2 = max(x1,label_left), min(x2,label_right)
+    left, top, right, bottom = max(left, x1), max(top, y1), min(right, x2), min(bottom, y2)
+    if right - left < 24 or bottom - top < 24:
+        raise ValueError('선택한 파일 행이 다른 화면 요소에 가려져 있어요.')
+    return {**choice.attrib, 'bounds': f'[{left},{top}][{right},{bottom}]'}
 
 
 def _match_original_room(tree, original_messages):
@@ -302,12 +329,16 @@ def deliver_text(guest, recipient, text, original_messages, before_send):
 
 
 def deliver_file(guest, recipient, path, digest, original_messages, before_send):
-    _match_original_room(open_room(guest, recipient), original_messages)
+    original = open_room(guest, recipient)
+    _match_original_room(original, original_messages)
+    baseline = outgoing_matches(original, recipient, path.name, control='tc_name_file')
     try:
         tree = prepare_file(guest, recipient, path, digest)
         row = _file_choice(tree, path.name)
         # Android may attach and send immediately when a document is selected.
         before_send()
+        # Authorization/cache reads take time: never tap coordinates captured before them.
+        row = _file_choice(guest.tree(), path.name)
     except Exception:
         for _ in range(2):
             if not any(n.get('package') == DOCUMENTS for n in guest.tree().iter('node')):
@@ -315,3 +346,20 @@ def deliver_file(guest, recipient, path, digest, original_messages, before_send)
             guest.call('shell', 'input', 'keyevent', 'KEYCODE_BACK')
         raise
     guest.tap(row)
+    deadline = time.monotonic() + 12
+    phase = 'file_selected'
+    while time.monotonic() < deadline:
+        tree = guest.tree()
+        if _room(tree, recipient):
+            if outgoing_matches(tree, recipient, path.name, control='tc_name_file') == baseline + 1:
+                return dict(observed=True, phase='native_file_observed',
+                            verification='Android 원본 개인방에서 새 첨부 완료 표시 확인; 계정 기록 대조 대기')
+            failures = [n for n in tree.iter('node') if n.get('package') == PACKAGE
+                        and any(word in n.get('resource-id','').lower() for word in ('retry','error','fail'))]
+            if failures:
+                return dict(observed=False,phase='native_upload_error',verification='원본 앱의 첨부 오류 표시 확인; 자동 재전송하지 않아요.')
+            phase = 'upload_not_observed'
+        elif any(n.get('package') == DOCUMENTS for n in tree.iter('node')):
+            return dict(observed=False, phase='picker_not_closed',verification='파일 선택창이 닫히지 않아 업로드 시작을 확인하지 못했어요.')
+        time.sleep(.25)
+    return dict(observed=False, phase=phase, verification='새 첨부 완료 표시를 확인하지 못했어요. 실제 발신 기록 확인 전 재전송하지 않아요.')

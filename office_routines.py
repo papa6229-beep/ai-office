@@ -2,10 +2,12 @@
 import re
 import datetime
 import messenger_file_routines
+import messenger_file_workflow
 
-RUNTIME_REVISION='2026-12-08-current-day-report-alias-v11'
+RUNTIME_REVISION='2026-12-10-durable-file-workflow-v12'
 
 CATALOG=[
+    {'id':'messenger_file_workflow','example':'지금 조혜연에게 이벤트 이미지 작업완료된거 왔거든 그거 파일 정리하고 한비로 임승현에게 전달해','description':'발신자 최신 완료첨부를 식별하고 기존 완료폴더 정리 후 지정방으로 한 번 전달'},
     {'id':'messenger_file_work','example':'한비로에서 “완료.xlsx”를 받아서 네이트온 “업무팀”에 보내줘','description':'현재 명시한 파일을 정확히 조회·다운로드한 뒤 지정한 기존 대화방으로 한 번 전송'},
     {'id':'messenger_file_receive','example':'한비로에서 “완료.xlsx”를 받아줘','description':'현재 지정한 받은 첨부를 확인해 저장'},
     {'id':'hanbiro_message_send','example':'한비로로 홍길동에게 “확인 부탁드립니다”라고 메시지 남겨줘','description':'지정한 기존 한비로 개인방으로 명시한 문구를 보내고 원본 발신 기록 확인'},
@@ -47,6 +49,8 @@ def match(message):
         if path.startswith('"') and path.endswith('"'):path=path[1:-1]
         if re.fullmatch(r'[A-Za-z]:[\\/][^"|\r\n]+',path) and room:
             return {'id':'nateon_file_send','args':{'path':path,'room':room}}
+    workflow=messenger_file_workflow.match(text)
+    if workflow:return {'id':'messenger_file_workflow','args':workflow}
     messenger_file=messenger_file_routines.match(text)
     if messenger_file:
         if not messenger_file['target']:
@@ -144,7 +148,7 @@ def execute(routine,call):
     name=routine['id'];args=routine['args']
     if name=='brand_work_hold':return call('brand_work_hold',args).get('message','비고 저장 결과를 확인하지 못했어요.')
     if name=='nateon_file_send':return call('messenger_nateon_send_file',args)['message']
-    if name in {'messenger_file_work','messenger_file_receive','hanbiro_message_send','hanbiro_message_receive'}:return call(name,args)['message']
+    if name in {'messenger_file_workflow','messenger_file_work','messenger_file_receive','hanbiro_message_send','hanbiro_message_receive'}:return call(name,args)['message']
     if name=='detail_materials':return detail_materials_reply()
     if name=='material_search':
         result=call('file_history_list',dict(direction='all',query=args['query'],include_existing=True))

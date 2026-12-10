@@ -14,6 +14,7 @@ import time
 import uuid
 
 import file_operations as ops
+import messenger_runtime as runtime
 
 ROOT=Path(__file__).resolve().parent
 PRIVATE=ROOT/'.provider_runtime/messenger'
@@ -37,6 +38,10 @@ def _version():
 
 
 def _file_digest(path):
+    return runtime.digest(path, _hash_file)
+
+
+def _hash_file(path):
     digest=hashlib.sha256()
     with path.open('rb') as stream:
         for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
@@ -142,14 +147,20 @@ def _bridge(action,payload=None):
     return value
 
 
+def direct_status(version=None):
+    """Report an unavailable direct connection; never restart an active user app."""
+    if (version or _version()) not in DIRECT_VERSIONS:
+        return dict(ready=False,state="unsupported_version")
+    try:
+        value=_bridge("preflight")
+        return dict(ready=bool(value.get("ok")),state="ready" if value.get("ok") else "not_ready")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return dict(ready=False,state="connection_unavailable",reason=str(error) if isinstance(error,ValueError) else "직접 연결 응답을 확인하지 못했어요.")
+
+
 def direct_ready(version=None):
     """Read-only: never starts, restarts or focuses the user's PC client."""
-    if (version or _version()) not in DIRECT_VERSIONS:
-        return False
-    try:
-        return bool(_bridge('preflight').get('ok'))
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return False
+    return direct_status(version)['ready']
 
 
 def _android_dispatch(ident, record, action, authorize, guest=None):
@@ -171,6 +182,7 @@ def _android_dispatch(ident, record, action, authorize, guest=None):
         def before_send():
             task_control.checkpoint()
             authorize()
+            runtime.invalidate() # Fresh identity immediately before the external effect.
             current = _recipient(plan['room'], plan['recipient'])
             if current != (plan['_domain'], plan['_own'], plan['_peer']):
                 raise ValueError('한비로 계정이나 대상 개인방이 바뀌었어요.')
@@ -193,6 +205,7 @@ def _android_dispatch(ident, record, action, authorize, guest=None):
             if action == 'text':
                 observed = guest_send.deliver_text(guest, plan['recipient'], plan['text'], messages, before_send)
                 if observed:
+                    plan['_native_observed'] = True
                     plan.update(state='awaiting_confirmation',
                                 verification='원본 Android 개인방에서 새 발신 확인, 서버 기록 확인 대기')
                     _save(record, plan)
@@ -201,7 +214,12 @@ def _android_dispatch(ident, record, action, authorize, guest=None):
                 path = ops._guard(Path(plan['path']))
                 if path.stat().st_size != plan['size'] or _file_digest(path) != plan['sha256']:
                     raise ValueError('준비 후 파일이 바뀌어 전송하지 않았어요.')
-                guest_send.deliver_file(guest, plan['recipient'], path, plan['sha256'], messages, before_send)
+                with runtime.stage('android_file_selection'):
+                    observation = guest_send.deliver_file(guest, plan['recipient'], path, plan['sha256'], messages, before_send)
+                plan['_native_observed'] = bool(observation.get('observed'))
+                plan['phase'] = observation['phase']
+                plan['verification'] = observation['verification']
+                plan['timings'] = runtime.metrics()
             plan['state'] = 'awaiting_confirmation'
             _save(record, plan)
         except Exception:
@@ -234,12 +252,15 @@ def dispatch(ident, *, authorize=None, guest=None):
     task_control.checkpoint()
     if authorize is not None:
         authorize()
+    runtime.invalidate()
+    if _recipient(plan['room'],plan['recipient'])!=(domain,own,peer):raise ValueError('발신 직전 계정·수신자가 바뀌었어요.')
     try:
         payload=dict(roomKey=plan['room'],userKeys=[peer],images=[],files=[
             dict(name=source.name,path=str(source),size=plan['size'],serverExt='ETC',duration=0,thumbBase64='')])
         # Persist before the only mutating call. Unknown completion never retries.
         plan.update(state='dispatching',started=time.time(),transport='pc');_save(record,plan)
-        _bridge('send',payload)
+        with runtime.stage('pc_dispatch'):
+            _bridge('send',payload)
         plan['state']='awaiting_confirmation';_save(record,plan)
     except Exception:
         if plan['state']=='dispatching':plan['state']='unknown';_save(record,plan)
@@ -251,6 +272,7 @@ def dispatch(ident, *, authorize=None, guest=None):
         except Exception:
             pass
         raise
+    plan['timings']=runtime.metrics();_save(record,plan)
     return confirm(ident)
 
 
@@ -274,6 +296,11 @@ def confirm(ident):
     if len(matches)==1:
         message=matches[0];detail=message['messageDetail']
         if not message.get('isSending') and not message.get('isPending') and detail.get('httpServerFileName'):
+            if plan.get('transport') == 'android' and not plan.get('_native_observed'):
+                plan.update(state='unknown', phase='unattributed_account_record',
+                            verification='계정 발신 기록은 있지만 자동화의 첨부 완료 관찰이 없어 수동 발신과 구분하지 못했어요. 재전송하지 않습니다.')
+                _save(record,plan)
+                return public(plan)
             plan.update(state='sent',message_id=str(message.get('numberKey')),
                         confirmed=time.time(),verification='원본 개인 대화방의 전송 파일 기록 확인')
             _save(record,plan)
@@ -323,6 +350,9 @@ def confirm_text(ident):
                     and not m.get('isSending') and not m.get('isPending') and m.get('numberKey')):
                     matches[str(m['numberKey'])]=m
     if len(matches)==1:
+        if plan.get('transport')=='android' and not plan.get('_native_observed'):
+            plan.update(state='unknown',verification='계정 텍스트 기록만 있어 수동발신과 구분하지 못했어요. 재전송하지 않습니다.')
+            _save(record,plan);return public(plan)
         plan.update(state='sent',message_id=next(iter(matches)),confirmed=time.time(),
                     verification='원본 개인 대화방의 발신 텍스트 기록 확인')
         _save(record,plan)
@@ -346,6 +376,8 @@ def dispatch_text(ident, *, authorize=None, guest=None):
     task_control.checkpoint()
     if authorize is not None:
         authorize()
+    runtime.invalidate()
+    if _recipient(plan['room'],plan['recipient'])!=(plan['_domain'],plan['_own'],plan['_peer']):raise ValueError('발신 직전 계정·수신자가 바뀌었어요.')
     plan.update(state='dispatching',started=time.time(),transport='pc');_save(record,plan)
     try:
         _bridge('send_text',dict(roomKey=plan['room'],userKey=plan['_own'],clientId=plan['_client_id'],
@@ -386,6 +418,7 @@ def registered(action, recipient, *, db=None, request_id=None, **payload):
     return response['data']
 
 
+@runtime.operation
 def _registered_action(request):
     import office_fastlane
     from messenger_file_routines import _authorize_send
