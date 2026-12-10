@@ -9,7 +9,29 @@ const output={space_id:task.spaceId,page:page.label,finished:false,items:[],mode
 const save=()=>fs.writeFile(cfg.result,JSON.stringify(output,null,2));
 await save();
 try{
-  if(!String(await page.url()).startsWith('https://product.bbnn.kr/'))await page.goto('https://product.bbnn.kr/samples');
+  // A login returns to /calendar; reloading it cannot verify the samples view.
+  if(new URL(await page.url()).origin!=='https://product.bbnn.kr'||new URL(await page.url()).pathname!=='/samples')
+    await page.goto('https://product.bbnn.kr/samples');
+  const login=await page.evaluate(()=>{
+    if(location.origin!=='https://product.bbnn.kr')throw Error('admin_origin_mismatch');
+    const visible=e=>!!e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;
+    const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible);
+    if(!passwords.length)return {form:false};
+    if(passwords.length!==1)return {form:true,prefilled:false};
+    const password=passwords[0],form=password.closest('form')||document;
+    const users=[...form.querySelectorAll('input[type=email],input[type=text],input:not([type])')].filter(visible);
+    const buttons=[...form.querySelectorAll('button')].filter(b=>visible(b)&&!b.disabled&&/^(로그인|Login|Sign in)$/i.test(b.textContent.trim()));
+    // Credentials remain in the page. Only booleans and an observed button label leave it.
+    return {form:true,prefilled:!!password.value&&users.some(u=>!!u.value)&&buttons.length===1,
+            label:buttons.length===1?buttons[0].textContent.trim():null};
+  });
+  if(login.form&&login.prefilled){
+    await page.click('loc=role:button[name='+JSON.stringify(login.label)+']');
+    await page.waitForFunction(()=>!!localStorage.getItem('bananmall_token')&&![...document.querySelectorAll('input[type=password]')].some(e=>e.getBoundingClientRect().width>0),undefined,{timeout:15000});
+    output.saved_login_button_used=true;
+    if(new URL(await page.url()).pathname!=='/samples')await page.goto('https://product.bbnn.kr/samples');
+  }
+
   const result=await page.evaluate(async cfg=>{
     if(location.origin!=='https://product.bbnn.kr')throw Error('admin_origin_mismatch');
     const token=localStorage.getItem('bananmall_token');
