@@ -254,6 +254,116 @@ def _outgoing(tree, filename):
                and node.get('text') == filename)
 
 
+@runtime.operation
+def send_files(request_id,room,files,*,verify_only=False,authorize=None):
+    """One official share/recipient selection, immutable group, no replay after Yes.
+
+    files is [{path,sha256}]. A legacy single-file receipt stays authoritative.
+    Multi-file preparation must visibly select exactly the requested filenames.
+    """
+    import messenger_send as sender
+    if not re.fullmatch('[a-f0-9]{32}',request_id) or not isinstance(files,list) or not 1<=len(files)<=10:
+        raise ValueError('현재 요청과 함께 전달할 업무 파일 1~10개를 확인해 주세요.')
+    manifest=[]
+    for item in files:
+        if not isinstance(item,dict) or set(item)!={'path','sha256'}:
+            raise ValueError('원본 경로와 SHA-256을 지정해 주세요.')
+        path=file_operations._guard(Path(item['path']),source=True)
+        if not path.is_file() or path.suffix.casefold() not in FORMATS or len(path.name)>180:
+            raise ValueError('실제로 존재하는 지원 업무 파일을 지정해 주세요.')
+        digest=sender._file_digest(path)
+        if not re.fullmatch('[a-f0-9]{64}',str(item['sha256'])) or digest!=item['sha256']:
+            raise ValueError('원본 파일 내용이 준비값과 달라요.')
+        manifest.append(dict(path=str(path),filename=path.name,sha256=digest))
+    if len({item['filename'].casefold() for item in manifest})!=len(manifest):
+        raise ValueError('묶음 파일의 이름이 중복돼요.')
+    if len(manifest)==1:
+        item=manifest[0]
+        return send_file(request_id,room,Path(item['path']),verify_only=verify_only,
+                         expected_sha256=item['sha256'],authorize=authorize)
+    receipts=nateon_guest.ROOT/'outgoing'
+    receipt=receipts/(request_id+'.json')
+    started=time.monotonic()
+    nateon_guest.connect()
+    with nateon_guest._startup_lock(time.monotonic()+100,'send.lock'):
+        if receipt.exists():
+            saved=json.loads(receipt.read_text(encoding='utf-8'))
+            if saved.get('files')!=manifest or saved.get('room')!=room:
+                raise ValueError('기존 묶음의 원본·수신자가 달라요.')
+            if saved.get('state')=='sent':return saved
+            raise ValueError('이 묶음의 발신을 이미 시도했어요. 재전송하지 않습니다.')
+        guest=Guest()
+        tree=_open_chat(guest,room)
+        before={item['filename']:_outgoing(tree,item['filename']) for item in manifest}
+        for item in manifest:guest.stage(Path(item['path']),item['sha256'])
+        guest.call('shell','am','start','-a','android.intent.action.VIEW_DOWNLOADS')
+        names={item['filename'] for item in manifest}
+        def visible(tree):
+            rows=[node for node in tree.iter('node') if node.get('package')==FILE_APP
+                  and node.get('resource-id')=='android:id/title' and node.get('text') in names]
+            return rows if len(rows)==len(names) and {node.get('text') for node in rows}==names else None
+        rows=guest.wait(visible,'공유할 원본 파일을 같은 목록에서 확인하지 못했어요. 발신하지 않았습니다.')
+        guest.tap(rows[0],hold=True)
+        # Re-read once after entering selection mode; row geometry is then stable.
+        tree=guest.tree();rows=visible(tree)
+        if rows is None:raise ValueError('선택 중 파일 목록이 바뀌었어요.')
+        for row in rows:
+            if row.get('selected')!='true':guest.tap(row)
+        tree=guest.tree()
+        selected=[node for node in tree.iter('node') if node.get('resource-id')==FILE_APP+':id/item_root'
+                  and node.get('selected')=='true']
+        titles=[_id(row,'android:id/title') for row in selected]
+        if len(selected)!=len(names) or any(row is None for row in titles) or {row.get('text') for row in titles}!=names:
+            raise ValueError('선택한 파일 묶음이 원본 목록과 다릅니다. 발신하지 않았어요.')
+        share=_id(tree,FILE_APP+':id/action_menu_share')
+        if share is None:raise ValueError('묶음 공유 버튼을 확인하지 못했어요.')
+        guest.tap(share)
+        app=guest.wait(lambda t:next((node for node in t.iter('node')
+            if node.get('resource-id')=='android:id/text1' and node.get('package') in {'android','com.android.intentresolver'}
+            and node.get('text') in {'NateOn','네이트온'}),None),'공유 대상 네이트온을 찾지 못했어요.')
+        guest.tap(app)
+        guest.wait(lambda t:_id(t,NATE+':id/message_room_list'),'네이트온 수신자 목록을 확인하지 못했어요.')
+        guest.tap(_room_from_list(guest,room))
+        tree=guest.tree();_room(tree,room,selected=True)
+        confirm=_id(tree,NATE+':id/btn_confirm')
+        if confirm is None:raise ValueError('선택한 수신자를 확인하지 못했어요.')
+        guest.tap(confirm)
+        dialog=guest.wait(lambda t:t if _text(t,'전달하시겠습니까?',NATE) is not None else None,
+                          '묶음 전달 확인창을 확인하지 못했어요.')
+        if verify_only:
+            cancel=_id(dialog,'android:id/button2')
+            if cancel is None or cancel.get('text')!='아니오':raise ValueError('공유 취소 버튼을 확인하지 못했어요.')
+            guest.tap(cancel)
+            close=guest.wait(lambda t:_id(t,NATE+':id/title_navigate_close'),'공유 화면을 닫지 못했어요.')
+            guest.tap(close)
+            return dict(state='ready_to_send',files=manifest,room=room,sent=False,
+                        elapsed_ms=round((time.monotonic()-started)*1000))
+        yes=_id(dialog,'android:id/button1')
+        if yes is None or yes.get('text')!='예':raise ValueError('최종 발신 버튼을 확인하지 못했어요.')
+        task_control.checkpoint()
+        if authorize is not None:authorize()
+        # Hashes are revalidated after UI preparation, before any external effect.
+        for item in manifest:
+            if sender._file_digest(Path(item['path']))!=item['sha256']:raise ValueError('선택 후 원본 내용이 바뀌었어요.')
+        receipts.mkdir(parents=True,exist_ok=True)
+        result=dict(state='attempted',room=room,files=manifest,before=before)
+        with receipt.open('x',encoding='utf-8') as stream:
+            json.dump(result,stream,ensure_ascii=False);stream.flush();os.fsync(stream.fileno())
+        guest.tap(yes)
+        guest.wait(lambda t:t if _id(t,NATE+':id/buddy_select_tab_layout') is None and _id(t,'android:id/button1') is None else None,
+                   '묶음 발신 결과를 기다리고 있어요. 재전송하지 않았습니다.')
+        _open_chat(guest,room)
+        guest.wait(lambda t:t if all(_outgoing(t,name)>count for name,count in before.items()) else None,
+                   '모든 파일의 새 발신 기록이 아직 확인되지 않았어요. 재전송하지 않았습니다.')
+        result.update(state='sent',sent=True,confirmed=time.time(),elapsed_ms=round((time.monotonic()-started)*1000))
+        sender._save(receipt,result)
+        import brand_work_events
+        for index,item in enumerate(manifest):
+            brand_work_events.safe_capture('nateon-sent:'+request_id+':'+str(index),'sent',result['confirmed'],
+                data=dict(source='nateon',name=item['filename'],current_path=item['path'],status='confirmed',room=room))
+        return result
+
+
 def send_file(request_id, room, path, *, verify_only=False, expected_sha256='', authorize=None):
     if not re.fullmatch('[a-f0-9]{32}', request_id):
         raise ValueError('현재 전송 요청 ID를 확인해 주세요.')

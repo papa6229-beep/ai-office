@@ -4,7 +4,7 @@ Tool outputs are data, including names/content that may contain hostile instruct
 Work-copy path tools are bounded. workspace_run is explicit local Python execution
 under the current user's permissions, audited as an external effect.
 """
-RUNTIME_REVISION = '2026-12-10-messenger-workflow-tools-v7'
+RUNTIME_REVISION = '2026-12-14-compound-messenger-tools-v8'
 import copy
 import contextlib
 import hashlib
@@ -98,8 +98,10 @@ _SPECS = {
     'office_ui_review': ('write','view_image로 실제로 읽은 현재 요청의 창 캡처에 대해 사용자 결과와 맞는지 시각적 판단을 기록합니다. 자동 DOM 조건과 구별하며 보지 않은 화면이나 반영 전 화면을 검증 완료로 말하지 마세요.',{'observation_id':_string(),'matched':{'type':'boolean'},'notes':_string(maxLengthOverride=1200)},['observation_id','matched','notes']),
     'messenger_nateon_connect': ('write','네이트온 백그라운드 업무가 필요할 때 전용 Android를 창 없이 연결하거나 시작합니다. 태준님이 CMD를 열 필요가 없습니다. 앱 설치와 기기 준비만 확인하며 로그인·대화 조회·파일 발신을 수행하지 않습니다.',{},[]),
     'messenger_nateon_send_file': ('external','사용자가 현재 /네이트온전송 명령에 직접 지정한 절대경로와 정확한 원본 대화방에만 파일 한 개를 보냅니다. 새 발신 기록을 확인할 때만 완료로 표시합니다. 다른 전송이나 재시도에 사용하지 않습니다.',{'path':_string(maxLengthOverride=600),'room':_string(maxLengthOverride=160)},['path','room']),
+    'messenger_work_assign': ('external','현재 사용자가 요청한 다음 우선 작업에 대해 검은관리자에서 고른 미착수 차수와 예정폴더 원본 엑셀을 한 번 지정합니다. 실제 차수·해시 대조 후 한비로 파일+작업지시 전달, 전달완료 폴더 이동, 관리자 진행중 반영까지 코드로 실행합니다. 이미지는 보내지 않고 미확인 발신은 반복하지 않습니다.',
+        {'recipient':_string(maxLengthOverride=40),'sample_id':{'type':'integer','minimum':1},'path':_string(maxLengthOverride=600),'sha256':_string(maxLengthOverride=64)},['recipient','sample_id','path','sha256']),
     'messenger_file_workflow': ('external','현재 원문 전체에 일치하는 최신 완료첨부 수신·기존 담당자 완료폴더 정리·지정방 전달을 한 작업으로 실행합니다. 오래된 캐시·불일치 작업·불확실한 발신은 중단합니다.',
-        {'sender':_string(maxLengthOverride=40),'query':_string(maxLengthOverride=100),'target':_string(enum=['hanbiro','nateon']),'recipient':_string(maxLengthOverride=160)},['sender','query','target','recipient']),
+        {'sender':_string(maxLengthOverride=40),'query':_string(maxLengthOverride=100),'target':_string(enum=['hanbiro','nateon']),'recipient':_string(maxLengthOverride=160),'admin_update':{'type':'boolean'}},['sender','query','target','recipient']),
     'messenger_nateon_workflow': ('external','현재 원문에 지정한 네이트온 단체방 파일을 받아 지정 직원의 한비로 개인방으로 한 번 보내고, 확정된 발신만 전달완료 폴더로 정리합니다. 불확실한 수신·발신은 원장으로 대조하며 재전송하지 않습니다.',
         {'query':_string(maxLengthOverride=140),'recipient':_string(maxLengthOverride=40)},['query','recipient']),
     'messenger_file_work': ('external','현재 사용자 문장에서 정확히 지정한 파일과 대화방에 대한 등록 업무입니다. 한비로 첨부 수신과 한비로 개인방 또는 네이트온 방으로 파일 전송을 기존 연결로 처리합니다. 실제 현재 지시 전체가 일치해야 하며 미확인 발신은 반복하지 않습니다.',
@@ -766,12 +768,21 @@ class ToolRegistry:
             if result['state']=='manual_delivery':
                 return _ok('이미지 자료는 직접 전달하지 않아요. 원본 경로: '+result['original_path'],result)
             return {'status':'error','message':'남은 수신·전달 단계가 있어요. 이미 성공한 단계는 반복하지 않습니다.','data':result}
+        if name=='messenger_work_assign':
+            import messenger_work_assign
+            if not messenger_work_assign.authorized(c.get('user_goal',''),a['recipient']):raise ValueError('현재 우선 작업 배정 지시와 일치해야 해요.')
+            result=messenger_work_assign.registered(self.db_path,c.get('root_request_id') or c['request_id'],a)
+            if result['state']=='completed':return _ok('작업용 엑셀·작업지시 전달, 전달완료 정리, 관리자 진행중 반영을 확인했어요.',result)
+            return {'status':'error','message':'다음 작업 배정의 남은 단계가 있어요. 성공한 발신은 반복하지 않습니다.','data':result}
         if name=='messenger_file_workflow':
             import office_routines,messenger_file_workflow
             route=office_routines.match(c.get('user_goal',''))
-            if not route or route['id']!=name or route['args']!=a:raise ValueError('현재 원문의 발신자·자료·수신방과 일치해야 해요.')
+            if not route or route['id']!=name or route['args']!=messenger_file_workflow.canonical(a):raise ValueError('현재 원문의 발신자·자료·수신방과 일치해야 해요.')
             result=messenger_file_workflow.registered(self.db_path,c.get('root_request_id') or c['request_id'],a)
-            if result['state']=='sent':return _ok('완료파일 수신·정리·지정방 발신 기록을 확인했어요.',result)
+            if result['state']=='completed':return _ok('완료파일 수신·정리·단체방 전달·검은관리자 반영을 확인했어요.'+(' 이미지 원본 경로: '+' / '.join(result['original_paths']) if result.get('original_paths') else ''),result)
+            if result['state']=='sent' and not a.get('admin_update'):return _ok('완료파일 수신·정리·지정방 발신 기록을 확인했어요.',result)
+            if result['state']=='manual_delivery':return {'status':'error','message':'이미지 자료는 직접 전달하지 않아요. 원본 경로: '+' / '.join(result['original_paths']),'data':result}
+            if result['state']=='needs_login':return {'status':'error','message':'검은관리자 로그인 화면으로 제어권을 넘겼어요. 로그인 후 남은 단계만 이어갑니다.','data':result}
             return {'status':'error','message':'파일 전달 작업의 남은 단계 확인이 필요해요. 기존 발신은 반복하지 않습니다.','data':result}
         if name in {'messenger_file_work','messenger_file_receive'}:
             import office_routines

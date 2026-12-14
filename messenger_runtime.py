@@ -51,6 +51,8 @@ def _stamp(profile):
     paths=[profile/'config.json']
     for folder in (profile/'Local Storage/leveldb',profile/'IndexedDB/file__0.indexeddb.leveldb'):
         paths.extend(folder.iterdir())
+    blobs=profile/'IndexedDB/file__0.indexeddb.blob'
+    if blobs.exists():paths.extend(blobs.rglob('*'))
     return tuple(sorted((str(p),p.stat().st_size,p.stat().st_mtime_ns,p.stat().st_ctime_ns)
                         for p in paths if p.is_file()))
 
@@ -66,7 +68,10 @@ def snapshot(profile, read):
         s['cache'].clear()
         with stage('cache_read'):return read()
     key=str(profile); old=s['cache'].get(key)
-    if old and old[0]==stamp and time.monotonic()-old[1]<3:
+    # This cache exists only for one operation. Every lookup checks all source
+    # identities, while dispatch explicitly invalidates before its final check.
+    # A wall-clock expiry was reparsing unchanged LevelDB files during UI waits.
+    if old and old[0]==stamp:
         s['counts']['cache_hit']=s['counts'].get('cache_hit',0)+1
         return old[2]
     with stage('cache_read'):

@@ -35,12 +35,17 @@ def _locked(request_id):
         path.unlink()
 
 
-def _authorize(db, request_id, expected=None):
+def _authorize(db, request_id, expected=None, *, root_request_id=None):
     import office_current_task
     from messenger_file_routines import _authorize_send
 
-    boundary = office_current_task.require_current(request_id)
-    _authorize_send(db, request_id)
+    root_request_id=root_request_id or request_id
+    boundary = office_current_task.require_current(root_request_id)
+    _authorize_send(db, root_request_id)
+    if root_request_id!=request_id:
+        import messenger_work_scope
+        if messenger_work_scope.current(root_request_id)['operation_id']!=request_id:
+            raise ValueError('전송 작업이 현재 추가 지시와 일치하지 않아요.')
     signature = hashlib.sha256(json.dumps({key: boundary.get(key) for key in (
         'source', 'thread_id', 'user_message', 'followups', 'input_revision', 'followup_input_id')},
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -59,7 +64,7 @@ def status(request_id):
 
 
 @runtime.operation
-def prepare(request_id, jobs, *, db):
+def prepare(request_id, jobs, *, db, root_request_id=None):
     """Resolve all original files and exact private rooms before any dispatch.
 
     jobs: [{key, recipient, files: [{path, sha256}], text?: str}]. Stable keys
@@ -67,7 +72,8 @@ def prepare(request_id, jobs, *, db):
     """
     path = _record(request_id)
     db = str(Path(db).resolve())
-    boundary = _authorize(db, request_id)
+    root_request_id=root_request_id or request_id
+    boundary = _authorize(db, request_id,root_request_id=root_request_id)
     if not isinstance(jobs, list) or not 1 <= len(jobs) <= 20:
         raise ValueError('전송 묶음은 1~20개 업무로 지정해 주세요.')
     manifest, keys, items = [], set(), set()
@@ -113,17 +119,18 @@ def prepare(request_id, jobs, *, db):
             old = status(request_id)
             if old['manifest'] != manifest or old['db'] != db:
                 raise ValueError('기존 묶음의 수신자·파일·문구·업무 구성이 달라요. 기존 발신 결과를 먼저 확인해 주세요.')
-            _authorize(db, request_id, old['instruction_signature'])
+            if old.get('root_request_id',request_id)!=root_request_id:raise ValueError('전송 작업의 원래 요청이 달라요.')
+            _authorize(db, request_id, old['instruction_signature'],root_request_id=root_request_id)
             return old
-        _authorize(db, request_id, boundary)
+        _authorize(db, request_id, boundary,root_request_id=root_request_id)
         # Use the same per-item journal that single sends and reconciliation use.
         for job in manifest:
             for item in job['files']:
                 sender.prepare(item['id'], job['room'], job['recipient'], item['path'], expected_sha256=item['sha256'])
             if job.get('text_id'):
                 sender.prepare_text(job['text_id'], job['room'], job['recipient'], job['text'])
-        _authorize(db, request_id, boundary)
-        plan = dict(request_id=request_id, db=db, manifest=manifest, state='prepared', instruction_signature=boundary,
+        _authorize(db, request_id, boundary,root_request_id=root_request_id)
+        plan = dict(request_id=request_id,root_request_id=root_request_id, db=db, manifest=manifest, state='prepared', instruction_signature=boundary,
                     created=time.time(), receipts={}, model_calls=0, foreground_ui=False)
         sender._save(path, plan)
         return plan
@@ -143,7 +150,8 @@ def run(request_id, *, db, confirmation_seconds=12):
     if not 0 <= confirmation_seconds <= 300:
         raise ValueError('발신 확인 대기 범위를 확인해 주세요.')
     db = str(Path(db).resolve())
-    _authorize(db, request_id)
+    root_request_id=status(request_id).get('root_request_id',request_id)
+    _authorize(db, request_id,root_request_id=root_request_id)
     with _locked(request_id):
         plan = status(request_id)
         if plan['db'] != db:
@@ -151,7 +159,7 @@ def run(request_id, *, db, confirmation_seconds=12):
         path = _record(request_id)
 
         def authorize():
-            _authorize(db, request_id, plan['instruction_signature'])
+            _authorize(db, request_id, plan['instruction_signature'],root_request_id=root_request_id)
 
         def save():
             plan['timings'] = runtime.metrics()
@@ -159,7 +167,7 @@ def run(request_id, *, db, confirmation_seconds=12):
 
         guest = None
         try:
-            with office_fastlane.native_control(db, request_id), ExitStack() as stack:
+            with office_fastlane.native_control(db, root_request_id), ExitStack() as stack:
                 for job in plan['manifest']:
                     steps = [('file', item['id']) for item in job['files']]
                     if job.get('text_id'):

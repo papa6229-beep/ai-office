@@ -1,5 +1,7 @@
 """Send through the installed Hanbiro app inside the Office Android guest."""
 from contextlib import contextmanager
+import json
+from pathlib import Path
 import re
 import socket
 import struct
@@ -84,11 +86,26 @@ def open_room(guest, recipient):
             if not activity or not activity[-1].startswith(PACKAGE + '/'):
                 raise ValueError('Android 한비로 공식 앱을 확인하지 못했어요.')
             guest.call('shell', 'am', 'start', '-n', activity[-1])
+            tree=guest.tree()
+            login=_nodes(tree,'bt_login')
+            if login:
+                # Reuse only the already-filled login for the same configured
+                # PC account. Never obtain or replace a password here.
+                cfg=json.loads((Path.home()/'AppData/Roaming/HanbiroTalk2/config.json').read_text('utf-8'))
+                domain=_one(_nodes(tree,'ed_domain'),'한비로 로그인 도메인을 확인하세요.')
+                user=_one(_nodes(tree,'ed_id'),'한비로 로그인 계정을 확인하세요.')
+                password=_one(_nodes(tree,'ed_password'),'한비로 저장된 로그인을 확인하세요.')
+                if (_text(domain).casefold()!=str(cfg.get('pref_domain','')).strip().casefold()
+                        or _text(user).casefold()!=str(cfg.get('pref_user_id','')).strip().casefold()
+                        or not password.get('text') or getattr(guest,'_hanbiro_login_attempted',False)):
+                    raise ValueError('동일한 한비로 계정의 저장된 로그인을 확인해 주세요.')
+                guest._hanbiro_login_attempted=True
+                guest.tap(_one(login,'한비로 로그인 버튼을 확인하세요.'))
             # Launch resumes the last room, which need not be our recipient.
             # Accept that loaded chat, then leave it through the normal path.
             tree = guest.wait(lambda t: t if _nodes(t, 'tab_chat') or (
                                   _nodes(t, 'tv_chat_title') and _nodes(t, 'list_view_chat')) else None,
-                              '가상기기 한비로의 로그인이나 대화 목록을 확인해 주세요.')
+                              '가상기기 한비로의 로그인이나 대화 목록을 확인해 주세요.',seconds=60)
         if _room(tree, recipient):
             return tree
         if _nodes(tree, 'tv_chat_title'):

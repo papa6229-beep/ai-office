@@ -10,8 +10,8 @@ const save=()=>fs.writeFile(cfg.result,JSON.stringify(output,null,2));
 await save();
 try{
   // A login returns to /calendar; reloading it cannot verify the samples view.
-  if(new URL(await page.url()).origin!=='https://product.bbnn.kr'||new URL(await page.url()).pathname!=='/samples')
-    await page.goto('https://product.bbnn.kr/samples');
+  if(new URL(await page.url()).origin!=='https://product.bbnn.kr')
+    await page.goto('https://product.bbnn.kr/');
   const login=await page.evaluate(()=>{
     if(location.origin!=='https://product.bbnn.kr')throw Error('admin_origin_mismatch');
     const visible=e=>!!e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;
@@ -31,8 +31,8 @@ try{
     await page.waitForFunction(()=>!!localStorage.getItem('bananmall_token')&&![...document.querySelectorAll('input[type=password]')].some(e=>e.getBoundingClientRect().width>0),undefined,{timeout:15000});
     output.login_button_clicked=true;
     output.saved_login_button_used=login.prefilled;
-    if(new URL(await page.url()).pathname!=='/samples')await page.goto('https://product.bbnn.kr/samples');
   }
+  if(new URL(await page.url()).pathname!=='/samples')await page.goto('https://product.bbnn.kr/samples');
 
   const result=await page.evaluate(async cfg=>{
     if(location.origin!=='https://product.bbnn.kr')throw Error('admin_origin_mismatch');
@@ -49,6 +49,10 @@ try{
     };
     const load=async(tab)=>{const value=await request('/api/samples?tab='+tab);return value.data??value;};
     const identity=(row,expected)=>row&&['supplier_name','warehouse_arrival_date','sample_group'].every(k=>equal(row[k],expected[k]))&&(!expected.memo_label||String(row.memo||'').split('\n').some(line=>line.trim()===expected.memo_label));
+    if(cfg.observe){
+      const tabs=['cn_in_progress','jp_in_progress','kr_in_progress'];
+      return {samples:(await Promise.all(tabs.map(async tab=>(await load(tab)).map(row=>({...row,tab}))))).flat()};
+    }
     const results=[];
     for(const plan of cfg.plans){
       for(const target of plan.targets){
@@ -88,9 +92,11 @@ try{
       }
     }
     return results;
-  },{tab:cfg.tab,plans:cfg.plans});
-  output.items=result;output.sync_complete=true;await save();
-  if(cfg.refresh&&result.every(r=>['verified','unchanged'].includes(r.state))){
+  },{tab:cfg.tab,plans:cfg.plans,observe:!!cfg.observe});
+  if(cfg.observe){output.samples=result.samples;output.observed=true;}
+  else output.items=result;
+  output.sync_complete=true;await save();
+  if(cfg.refresh&&!cfg.observe&&result.every(r=>['verified','unchanged'].includes(r.state))){
     try{
       await page.reload();
       await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(n=>n.textContent.includes('신상 샘플 현황'))&&document.querySelector('tbody tr'),undefined,{timeout:15000});
@@ -98,6 +104,11 @@ try{
     }catch(error){output.view_error=String(error.message).slice(0,160);}
     await save();
   }
-  if(cfg.finish!==false&&!output.view_error&&result.every(r=>['verified','unchanged','needs_binding','conflict'].includes(r.state))){await task.finish({keep:[]});output.finished=true;await save();}
-}catch(error){output.error=String(error.message).slice(0,160);await save();throw error;}
+  if(cfg.finish!==false&&!output.view_error&&(cfg.observe||result.every(r=>['verified','unchanged','needs_binding','conflict'].includes(r.state)))){await task.finish({keep:[]});output.finished=true;await save();}
+}catch(error){
+  output.error=String(error.message).slice(0,160);
+  const loginForm=await page.evaluate(()=>!!document.querySelector('input[type=password]')).catch(()=>false);
+  if(loginForm){await task.handOff();output.needs_login=true;}
+  await save();throw error;
+}
 console.log(JSON.stringify(output));

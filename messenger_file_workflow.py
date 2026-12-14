@@ -3,7 +3,26 @@ from pathlib import Path
 import hashlib,json,re,subprocess,sys,time,uuid
 import messenger_runtime as runtime
 
+REGISTERED_GROUP='@product-group'
+
+
 def match(text):
+    if not isinstance(text,str) or re.search(r'예전|과거|인용|예시|테스트|취소|중지|보내지|전달하지|전송하지|하지\s*마',text):return None
+    text=text.strip().rstrip('.!').strip()
+    # A bounded compound command; arbitrary trailing instructions never disappear.
+    pattern=(r'(?:(?:지금|방금)\s*)?(?P<sender>[가-힣]{2,10}?)(?:에게서|한테서|에게|한테|이|가)\s+'
+             r'(?P<query>[^\r\n.!?]{0,80}?)(?:작업\s*)?완료(?:된\s*(?:거|파일)|파일)?\s*'
+             r'(?:(?:가|이)\s*)?(?:(?:왔거든|왔어|도착했어|받았어)[.!]?\s*)?'
+             r'(?:(?:일단|먼저)\s*)?(?:그거\s*)?(?:파일\s*)?정리(?:하고|해서|한\s*후(?:에)?)\s*'
+             r'(?:그리고\s*)?네이트온(?:으로|로)?\s*(?:상품팀\s*)?단체방(?:에|으로)?\s*'
+             r'(?:전달하고|보내고|전송하고|넘기고)[,.]?\s*(?:그리고\s*)?'
+             r'검은\s*관리자\s*(?:상태\s*)?(?:업데이트|갱신|반영)(?:까지)?\s*(?:해놔|해줘|해\s*줘|해둬|해두어|해주세요)')
+    found=re.fullmatch(pattern,text)
+    if found:return dict(sender=found['sender'],query=found['query'].strip(),target='nateon',recipient=REGISTERED_GROUP,admin_update=True)
+    return _simple_match(text)
+
+
+def _simple_match(text):
     # Full sentence only: a general repair request or quoted old instruction cannot send.
     text=text.strip().rstrip('.!')
     pattern=(r'(?:(?:지금|방금)\s*)?(?P<sender>[가-힣]{2,10}?)(?:에게서|한테서|에게|한테|이|가)\s+'
@@ -23,6 +42,12 @@ def _path(rid):
     import messenger_send as sender
     return sender._record(rid).parent.parent/'workflows'/(rid+'.json')
 
+
+def canonical(args):
+    result=dict(args)
+    if not result.get('admin_update'):result.pop('admin_update',None)
+    return result
+
 def _select(sender_name,query):
     import messenger_send as sender
     reader=sender._attachment_reader();room=sender.private_room(sender_name)
@@ -33,11 +58,15 @@ def _select(sender_name,query):
     # "Just arrived" must not silently pick an old cached deliverable.
     if not -60 <= time.time()-latest/1000 <= 24*3600:
         raise ValueError('최근24시간의 새 첨부를 확인하지 못했어요. 오래된 완료파일을 대신 전달하지 않습니다.')
-    selected=[r for r in candidates if float(r['posted'])==latest]
+    # Separate attachments from one submission can have slightly different
+    # server timestamps (the observed HSY/GXP bundle differed by five ms).
+    selected=[r for r in candidates if 0<=latest-float(r['posted'])<=2000]
     if len(selected)>30:raise ValueError('최신 첨부 묶음이 너무 커서 파일 선택이 필요해요.')
     rooms=reader.chat_snapshot([], [room])['rooms']
     nearby=[m['text'] for r in rooms for m in r['messages'] if m['direction']=='in'
             and m['sender']==sender_name and abs(m['posted']-latest/1000)<600]
+    if len(selected)>1 and not any('완료' in text for text in nearby) and not all('완료' in r['name'] for r in selected):
+        raise ValueError('동시기 첨부가 같은 완료 작업인지 확인되지 않아 발신하지 않았어요.')
     evidence=' '.join([r['name'] for r in selected]+nearby).casefold()
     topic=re.sub(r'\s*(?:작업|파일)\s*$','',query).strip().casefold()
     terms=[t for t in topic.split() if t not in {'최신','최근','금방','작업'}]
@@ -50,21 +79,28 @@ def _select(sender_name,query):
 def run(db,rid,args):
     import messenger_send as sender,messenger_batch as batch
     import messenger_attachments as attachments,office_fastlane,file_operations as ops
-    import office_current_task,brand_status,task_control
+    import office_current_task,brand_status,task_control,messenger_work_scope
     from messenger_file_routines import _authorize_send
+    scope=messenger_work_scope.current(rid)
+    args=canonical(args)
+    if match(scope['goal'])!=args:raise ValueError('현재 원문의 파일전달 계획과 일치하지 않아요.')
+    operation_id=scope['operation_id']
     def authorize():
-        boundary=office_current_task.require_current(rid)
+        messenger_work_scope.require(rid,operation_id,scope['signature'])
         _authorize_send(db,rid)
-        if match(boundary['user_message'])!=args or boundary.get('followups'):
-            raise ValueError('현재 원문·후속 지시와 자동 파일전달 계획이 일치하지 않아요.')
-    authorize();path=_path(rid)
+    authorize();path=_path(operation_id)
     signature=hashlib.sha256(json.dumps(args,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-    with batch._locked(batch._item_id(rid,'workflow','lock')),office_fastlane.native_control(db,rid):
-        plan=json.loads(path.read_text('utf-8')) if path.exists() else dict(request_id=rid,signature=signature,state='selecting',items=[],timings={})
+    with batch._locked(batch._item_id(operation_id,'workflow','lock')),office_fastlane.native_control(db,rid):
+        plan=json.loads(path.read_text('utf-8')) if path.exists() else dict(request_id=rid,operation_id=operation_id,signature=signature,state='selecting',items=[],timings={})
         if plan['signature']!=signature:raise ValueError('준비한 전달 내용이 바뀌었어요.')
         def save():
             plan['timings']=runtime.metrics();sender._save(path,plan)
-        if plan['state']=='sent':return plan
+        if plan['state']=='completed':
+            if args.get('admin_update') and not plan.get('admin_finish'):
+                import messenger_work_admin
+                plan['admin_finish']=messenger_work_admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'));save()
+            return plan
+        if plan['state']=='sent' and not args.get('admin_update'):return plan
         try:
             if not plan['items']:
                 with runtime.stage('selection'):selected=_select(args['sender'],args['query'])
@@ -73,6 +109,18 @@ def run(db,rid,args):
                 if not destination.is_dir():raise ValueError('해당 담당자의 기존 완료파일 폴더가 없어 정리 위치 확인이 필요해요.')
                 plan['items']=[dict(source=r) for r in selected]
                 plan['destination']=str(destination);plan['state']='receiving';save()
+            if not plan.get('recipient'):
+                if args['recipient']==REGISTERED_GROUP:
+                    import messenger_nateon_workflow
+                    plan['recipient']=messenger_nateon_workflow.config()['room']
+                else:plan['recipient']=args['recipient']
+                save()
+            if args.get('admin_update') and not plan.get('admin_plans'):
+                import messenger_work_admin
+                with runtime.stage('admin_preflight'):
+                    samples=messenger_work_admin.observe(rid,operation_id,plan,save)
+                    plan['admin_plans']=messenger_work_admin.completion_plans(samples,plan['items'],args['sender'],operation_id)
+                    save()
             for item in plan['items']:
                 authorize();task_control.checkpoint()
                 if not item.get('download_id'):
@@ -98,7 +146,7 @@ def run(db,rid,args):
                         if not item.get('organize_actions') and target.is_file() and sender._file_digest(target)==item['received']['sha256']:
                             item['organized_path']=str(target)
                         else:
-                            organize_id=uuid.uuid5(uuid.NAMESPACE_URL,rid+':organize:'+item['source']['ref']).hex
+                            organize_id=uuid.uuid5(uuid.NAMESPACE_URL,operation_id+':organize:'+item['source']['ref']).hex
                             if not item.get('organize_actions'):
                                 item['organize_actions']=[dict(op='move',source=ops.observe(source),parent=ops.observe(destination),name=source.name)];save()
                             result=office_fastlane.run_files(db,item['organize_actions'],
@@ -110,28 +158,63 @@ def run(db,rid,args):
                         if sender._file_digest(Path(item['organized_path']))!=item['received']['sha256']:raise ValueError('정리 후 원본 내용이 달라요.')
                     plan['state']='organized';save()
             authorize();plan['state']='sending';save()
-            if args['target']=='hanbiro':
+            manual=[i for i in plan['items'] if Path(i['organized_path']).suffix.casefold() in {'.zip','.rar','.7z','.mp4','.mov','.mxf','.jpg','.jpeg','.png','.webp','.gif','.bmp','.tif','.tiff','.psd','.ai'}]
+            if manual:
+                plan['original_paths']=[i['organized_path'] for i in manual];save()
+            sending=[i for i in plan['items'] if i not in manual]
+            if not sending:
+                plan['state']='manual_delivery';save();return plan
+            if isinstance(plan.get('delivery'),dict) and plan['delivery'].get('state')=='sent':
+                result=plan['delivery']
+            elif args['target']=='hanbiro':
                 with runtime.stage('send'):
-                    batch.prepare(rid,[dict(key='received-completion',recipient=args['recipient'],files=[dict(path=i['organized_path'],sha256=i['received']['sha256']) for i in plan['items']])],db=db)
-                    result=batch.run(rid,db=db)
+                    batch.prepare(operation_id,[dict(key='received-completion',recipient=plan['recipient'],files=[dict(path=i['organized_path'],sha256=i['received']['sha256']) for i in sending])],db=db,root_request_id=rid)
+                    result=batch.run(operation_id,db=db)
             else:
                 import nateon_file_send
-                receipts=[]
-                for index,item in enumerate(plan['items']):
+                legacy=[batch._item_id(operation_id,'received-completion',str(plan['items'].index(item))) for item in sending]
+                if any((nateon_file_send.nateon_guest.ROOT/'outgoing'/(ident+'.json')).exists() for ident in legacy) or len(sending)>10:
+                    # Preserve prior per-file receipts; never switch a partial old
+                    # run into a new group and repeat its successful deliveries.
+                    receipts=[]
+                    for ident,item in zip(legacy,sending):
+                        with runtime.stage('send'):
+                            receipt=nateon_file_send.send_file(ident,plan['recipient'],Path(item['organized_path']),
+                                expected_sha256=item['received']['sha256'],authorize=authorize)
+                        receipts.append(receipt);plan['delivery']=receipts;save()
+                        if receipt.get('state')!='sent':break
+                    result=dict(state='sent' if len(receipts)==len(sending) and all(r.get('state')=='sent' for r in receipts) else 'awaiting_confirmation',receipts=receipts)
+                else:
                     with runtime.stage('send'):
-                        receipt=nateon_file_send.send_file(batch._item_id(rid,'received-completion',str(index)),args['recipient'],Path(item['organized_path']),
-                            expected_sha256=item['received']['sha256'],authorize=authorize)
-                    receipts.append(receipt);plan['delivery']=receipts;save()
-                    if receipt.get('state')!='sent':break
-                result=dict(state='sent' if len(receipts)==len(plan['items']) and all(r.get('state')=='sent' for r in receipts) else 'awaiting_confirmation',receipts=receipts)
-            plan['delivery']=result;plan['state']=result['state'];save();return plan
+                        result=nateon_file_send.send_files(batch._item_id(operation_id,'received-completion','group'),plan['recipient'],
+                            [dict(path=i['organized_path'],sha256=i['received']['sha256']) for i in sending],authorize=authorize)
+            plan['delivery']=result;plan['state']=result['state'];save()
+            if result['state']=='sent' and args.get('admin_update'):
+                import brand_admin_sync,messenger_work_admin
+                authorize()
+                plan['state']='updating_admin';save()
+                with runtime.stage('admin_update'):
+                    plan['admin_result']=brand_admin_sync.run(plan['admin_plans'],space_id=plan['admin_space_id'],finish=False,request_id=operation_id)
+                expected={target['id'] for p in plan['admin_plans'] for target in p['targets']}
+                actual={item.get('sample_id') for item in plan['admin_result']['items']}
+                if actual!=expected or not all(i['state'] in {'verified','unchanged'} for i in plan['admin_result']['items']):
+                    plan['state']='admin_needs_reconciliation';save();return plan
+                plan['state']='completed';save()
+                plan['admin_finish']=messenger_work_admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'))
+                save()
+            return plan
         except BaseException as error:
             if isinstance(error,task_control.Stopped):
                 for item in plan['items']:
                     if item.get('download_id') and not item.get('download_reused') and not item.get('received'):
                         attachments.cancel(db,item['download_id'])
-            plan['state']='stopped' if isinstance(error,task_control.Stopped) else 'needs_reconciliation'
-            plan['error']=str(error)[:400] if isinstance(error,ValueError) else type(error).__name__;save();raise
+            admin_result=getattr(error,'result',{})
+            if admin_result.get('space_id'):plan['admin_space_id']=admin_result['space_id']
+            plan['state']='stopped' if isinstance(error,task_control.Stopped) else 'needs_login' if admin_result.get('needs_login') else 'needs_reconciliation'
+            plan['error']=str(error)[:400] if isinstance(error,ValueError) else type(error).__name__;save()
+            if isinstance(error,task_control.Stopped):raise
+            if not isinstance(error,Exception):raise
+            return plan
 
 def registered(db,rid,args):
     from messenger_attachments import _runtime

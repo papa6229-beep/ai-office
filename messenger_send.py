@@ -429,7 +429,7 @@ def _registered_action(request):
         import messenger_batch
         if action == 'batch_status':
             return messenger_batch.status(request['request_id'])
-        messenger_batch.prepare(request['request_id'], request['jobs'], db=request['db'])
+        messenger_batch.prepare(request['request_id'], request['jobs'], db=request['db'],root_request_id=request.get('root_request_id'))
         return messenger_batch.run(request['request_id'], db=request['db'])
     if action == 'recent':
         room = private_room(recipient)

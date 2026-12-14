@@ -7,6 +7,7 @@ from contextlib import closing
 import datetime as dt
 import hashlib
 import json
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -87,16 +88,24 @@ def plan(row,event,binding):
     return result
 
 
-def run(plans,*,space_id=None,page='p1',finish=True,refresh=False):
+class AdminSyncError(RuntimeError):
+    def __init__(self,message,result):
+        super().__init__(message)
+        self.result=result
+
+
+def run(plans,*,space_id=None,page='p1',finish=True,refresh=False,observe=False,request_id=None):
     """A failed/uncertain run resumes its original Space; reconcile before any setter."""
     import ego_workspace
+    if request_id is not None and not re.fullmatch('[a-f0-9]{32}',request_id):
+        raise ValueError('현재 관리자 작업 ID를 확인해 주세요.')
     folder=PRIVATE/'sample-admin-runs'/uuid.uuid4().hex
     folder.mkdir(parents=True)
-    transport=PRIVATE/'sample-admin-session.json'
+    transport=(PRIVATE/'sample-admin-sessions'/(request_id+'.json')) if request_id else PRIVATE/'sample-admin-session.json'
     previous=registry.read(transport) if transport.exists() else {}
     resume=space_id if space_id is not None else previous.get('space_id') if not previous.get('finished',True) else None
     configuration=dict(name='AI OFFICE sample admin '+folder.name,space_id=resume,page=page if space_id is not None else previous.get('page','p1') if resume else 'p1',
-                       tab='cn_in_progress',plans=plans,result=(folder/'result.json').as_posix(),finish=finish,refresh=refresh)
+                       tab='cn_in_progress',plans=plans,result=(folder/'result.json').as_posix(),finish=finish,refresh=refresh,observe=observe)
     settings=folder/'input.json';registry.atomic(settings,configuration)
     entry=folder/'entry.mjs'
     entry.write_text('globalThis.brandAdminConfig='+json.dumps(settings.as_uri())+';\nawait import('+json.dumps((ROOT/'brand_admin_ego.mjs').as_uri())+');',encoding='utf-8')
@@ -106,7 +115,7 @@ def run(plans,*,space_id=None,page='p1',finish=True,refresh=False):
                                 stdout=log,stderr=log,timeout=90,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         result=registry.read(folder/'result.json')
         registry.atomic(transport,{k:result[k] for k in ('space_id','page','finished')})
-        if (proc.returncode or result.get('error')) and not result.get('sync_complete'):raise RuntimeError(result.get('error','Ego sample update failed'))
+        if (proc.returncode or result.get('error')) and not result.get('sync_complete'):raise AdminSyncError(result.get('error','Ego sample update failed'),result)
         return result
     except BaseException:
         if (folder/'result.json').exists():

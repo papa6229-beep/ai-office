@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 
 ROOT=Path(__file__).resolve().parent
-REVISION='2026-12-10-durable-file-workflow-v3'
+REVISION='2026-12-14-compound-file-workflow-v4'
 
 
 def _batch_guidance():
@@ -47,8 +47,13 @@ def run(request_id=None, *, followup_id=None):
         goal=latest['message']
         execution_id=uuid.uuid5(uuid.NAMESPACE_URL,request_id+':followup:'+followup_id).hex
     elif any(r.get('kind') in {'message','question_answer'} for r in followups):
-        return {'state':'needs_interpretation','reason':'원래 목표와 추가 지시·질문 답변을 함께 해석해 실패한 단계만 이어가세요. 전체 등록 업무를 자동 재실행하지 않았습니다.',
-                'correction_reuse':current.get('correction_reuse',{})}
+        import messenger_work_scope
+        scope=messenger_work_scope.current(request_id)
+        resumed_route=office_routines.match(scope['goal'])
+        if not resumed_route or resumed_route['id']!='messenger_file_workflow':
+            return {'state':'needs_interpretation','reason':'현재 추가 지시를 해석해 남은 단계만 이어가세요. 원래 업무를 재실행하지 않았습니다.',
+                    'correction_reuse':current.get('correction_reuse',{})}
+        goal=scope['goal'];execution_id=scope['operation_id']
     route=office_routines.match(goal)
     if not route:return {'state':'unregistered','reason':'현재 요청 전체와 일치하는 등록 실행기가 없습니다.','model_calls':0,
                          'messenger_batch':_batch_guidance()}
