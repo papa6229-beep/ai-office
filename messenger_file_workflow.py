@@ -8,6 +8,8 @@ REGISTERED_GROUP='@product-group'
 
 def match(text):
     if not isinstance(text,str) or re.search(r'예전|과거|인용|예시|테스트|취소|중지|보내지|전달하지|전송하지|하지\s*마',text):return None
+    shorthand=re.fullmatch(r'(?P<sender>[가-힣]{2,10}?)(?:에게|한테)도\s*완료\s*파일\s*(?:왔어|도착했어)[.!]?\s*어떻게\s*해야\s*하는지\s*알지[?？]?',text.strip())
+    if shorthand:return dict(sender=shorthand['sender'],query='',target='nateon',recipient=REGISTERED_GROUP,admin_update=True)
     text=text.strip().rstrip('.!').strip()
     # A bounded compound command; arbitrary trailing instructions never disappear.
     pattern=(r'(?:(?:지금|방금)\s*)?(?P<sender>[가-힣]{2,10}?)(?:에게서|한테서|에게|한테|이|가)\s+'
