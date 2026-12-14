@@ -25,10 +25,12 @@ try{
     return {form:true,prefilled:!!password.value&&users.some(u=>!!u.value)&&buttons.length===1,
             label:buttons.length===1?buttons[0].textContent.trim():null};
   });
-  if(login.form&&login.prefilled){
+  // Follow the requested observed Login-button flow once before manual handoff.
+  if(login.form&&login.label){
     await page.click('loc=role:button[name='+JSON.stringify(login.label)+']');
     await page.waitForFunction(()=>!!localStorage.getItem('bananmall_token')&&![...document.querySelectorAll('input[type=password]')].some(e=>e.getBoundingClientRect().width>0),undefined,{timeout:15000});
-    output.saved_login_button_used=true;
+    output.login_button_clicked=true;
+    output.saved_login_button_used=login.prefilled;
     if(new URL(await page.url()).pathname!=='/samples')await page.goto('https://product.bbnn.kr/samples');
   }
 

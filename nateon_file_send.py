@@ -139,7 +139,7 @@ class Guest:
             encoded = base64.b64encode(_OCR.encode('utf-16-le')).decode('ascii')
             process = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                                      env=dict(os.environ, AEMEATH_NATE_OCR_IMAGE=str(path)), capture_output=True,
-                                     timeout=10, creationflags=nateon_guest.NO_WINDOW)
+                                     timeout=30, creationflags=nateon_guest.NO_WINDOW)
             if process.returncode:
                 raise ValueError('가상기기 대화 목록의 글자를 읽지 못했어요.')
             rows = json.loads(process.stdout.decode('utf-8-sig'))
@@ -216,7 +216,7 @@ def _open_chat(guest, room):
     guest.call('shell', 'am', 'start', '-n', entries[-1])
     tree = guest.wait(lambda t: t if (_id(t, NATE + ':id/tab_main') is not None or
                                     _id(t, NATE + ':id/msg_title_back_btn') is not None) else None,
-                      '네이트온 대화 목록을 열 수 없어요. 로그인 상태를 확인해야 해요.')
+                      '네이트온 시작 화면 준비를 확인하지 못했어요.', seconds=60)
     back = _id(tree, NATE + ':id/msg_title_back_btn')
     if back is not None:
         guest.tap(back)
@@ -224,6 +224,12 @@ def _open_chat(guest, room):
                           '네이트온 목록으로 돌아가지 못했어요.')
     if _id(tree, NATE + ':id/message_room_list') is None:
         tab = _text(tree, '메시지', NATE)
+        if tab is None and _id(tree, NATE + ':id/tab_main') is not None:
+            # Official builds can omit the drawn Messages heading and room rows.
+            # The existing exact-title/member-count OCR resolves this same list.
+            guest.room_from_pixels(room)
+            return guest.wait(lambda t: t if _id(t, NATE + ':id/msg_title_back_btn') is not None else None,
+                              '지정한 네이트온 대화가 열리지 않았어요.')
         if tab is None:
             raise ValueError('네이트온 메시지 탭을 찾지 못했어요.')
         guest.tap(tab)
