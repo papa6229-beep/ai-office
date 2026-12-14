@@ -4,6 +4,15 @@ import datetime
 import messenger_file_routines
 import messenger_file_workflow
 import messenger_nateon_workflow
+# Load these lightweight executors with the routine registry so the existing
+# reload broker can verify their actual definitions before declaring activation.
+# Their external operations remain inside explicit run/observe calls.
+import messenger_batch
+import messenger_work_assign
+import messenger_work_admin
+import messenger_work_scope
+import brand_admin_sync
+import hanbiro_guest_send
 
 RUNTIME_REVISION='2026-12-14-compound-completion-v14'
 
