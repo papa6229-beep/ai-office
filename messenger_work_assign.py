@@ -16,8 +16,8 @@ import messenger_runtime as runtime
 
 def authorized(goal,recipient):
     pattern=(r'(?:그럼\s*)?(?:이제\s*)?검은\s*관리자에서\s*'
-             r'(?:다음\s*작업\s*)?우선순위\s*(?:목록|제품|리스트)(?:을|를)?\s*찾아서\s*'
-             +re.escape(recipient)+r'(?:님)?에게\s*(?:전달해야해|전달해|보내줘|작업지시해)(?:\s*줘)?[.!]?'
+             r'(?:(?:다음\s*)?작업\s*)?우선순위\s*(?:목록|제품|리스트|브랜드)(?:을|를)?\s*찾아서\s*'
+             +re.escape(recipient)+r'(?:님)?에게\s*(?:전달해야해|전달해야지|전달해|보내줘|작업지시해)(?:\s*줘)?[.!]?'
              r'(?:\s*이미지는\s*(?:일단\s*)?전달하지\s*마[.!]?)?')
     return isinstance(goal,str) and re.fullmatch(pattern,goal.strip()) is not None
 
