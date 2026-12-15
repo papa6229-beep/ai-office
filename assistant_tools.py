@@ -761,7 +761,8 @@ class ToolRegistry:
             return _ok(f"네이트온에서 {sent['filename']}의 새 발신 기록을 확인했어요.",sent)
         if name=='messenger_nateon_intake':
             import messenger_nateon_workflow
-            if not messenger_nateon_workflow.intake_match(c.get('user_goal','')):raise ValueError('현재 작업예정 자료 수신 지시와 일치해야 해요.')
+            goal=c.get('user_goal','')
+            if not (messenger_nateon_workflow.intake_match(goal) or messenger_nateon_workflow.intake_continuation(goal)):raise ValueError('현재 작업예정 자료 수신 지시와 일치해야 해요.')
             result=messenger_nateon_workflow.registered(self.db_path,c.get('root_request_id') or c['request_id'],{},action='intake')
             if result['state']=='completed':return _ok('작업예정 파일 '+str(len(result['items']))+'개를 예정폴더에 저장했어요.',result)
             return {'status':'error','message':'수신·정리의 남은 단계가 있어요. 기존 수신은 반복 클릭하지 않습니다.','data':result}

@@ -61,7 +61,7 @@ def match(message):
         if path.startswith('"') and path.endswith('"'):path=path[1:-1]
         if re.fullmatch(r'[A-Za-z]:[\\/][^"|\r\n]+',path) and room:
             return {'id':'nateon_file_send','args':{'path':path,'room':room}}
-    if messenger_nateon_workflow.intake_match(text):return {'id':'messenger_nateon_intake','args':{}}
+    if messenger_nateon_workflow.intake_match(text) or messenger_nateon_workflow.intake_continuation(text):return {'id':'messenger_nateon_intake','args':{}}
     nateon_workflow=messenger_nateon_workflow.match(text)
     if nateon_workflow:return {'id':'messenger_nateon_workflow','args':nateon_workflow}
     workflow=messenger_file_workflow.match(text)

@@ -33,6 +33,10 @@ def intake_match(text):
     return isinstance(text,str) and re.fullmatch(r'네이트(?:온)?\s*(?:상품팀\s*)?(?:단톡방|단체방)에\s*(?:새로\s*)?작업\s*예정\s*파일들?(?:이|가)?\s*(?:도착했어|왔어)[.!]?\s*(?:다운받아서|다운로드해서|내려받아서)\s*예정(?:파일)?\s*폴더에\s*정리(?:해놔|해줘|해둬)[.!]?',text.strip()) is not None
 
 
+def intake_continuation(text):
+    return isinstance(text,str) and re.fullmatch(r'추가로\s*더\s*(?:왔을거야|왔어|도착했어)[.!]?',text.strip()) is not None
+
+
 @runtime.operation
 def intake(db,rid):
     """Reuse the official receiver, writing directly into planned brand folders."""
@@ -41,7 +45,8 @@ def intake(db,rid):
     import brand_status,received_files,file_operations as ops,office_fastlane,task_control
     from messenger_file_routines import _authorize_send
     current=scope.current(rid)
-    if not intake_match(current['goal']):raise ValueError('현재 작업예정 자료 수신·정리 지시를 확인하세요.')
+    continuation=intake_continuation(current['goal']) and intake_match(current['boundary']['user_message'])
+    if not intake_match(current['goal']) and not continuation:raise ValueError('현재 작업예정 자료 수신·정리 지시를 확인하세요.')
     ident=current['operation_id'];path=sender.PRIVATE/'nateon-intakes'/(ident+'.json')
     def authorize():scope.require(rid,ident,current['signature']);_authorize_send(db,rid)
     authorize();cfg=config()
@@ -55,15 +60,31 @@ def intake(db,rid):
                 tree=nateon._open_chat(guest,plan['room'])
                 if not plan['items']:
                     today=dt.datetime.now(TZ);label=f'{today.month}월{today.day}일'
+                    previous={}
+                    if continuation:
+                        for record in path.parent.glob('*.json'):
+                            old=json.loads(record.read_text('utf-8'))
+                            if old.get('request_id')!=rid or old.get('state')!='completed' or old.get('day')!=today.date().isoformat():continue
+                            for item in old['items']:
+                                received=item['received'];saved=Path(received['path'])
+                                if not saved.is_file() or sender._file_digest(saved)!=received['sha256']:raise ValueError('이미 정리한 자료가 바뀌었어요.')
+                                previous[item['name']]=received
                     dates=[n for n in tree.iter('node') if n.get('package')==nateon.NATE and re.sub(r'\s+','',n.get('text','')).startswith(label)]
-                    if len(dates)!=1:raise ValueError('최근 화면에서 오늘 날짜 경계를 확인하지 못했어요. 과거 자료를 대신 받지 않습니다.')
-                    bounds=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',dates[0].get('bounds',''))
-                    if not bounds:raise ValueError('오늘 메시지 경계를 확인하지 못했어요.')
+                    if len(dates)==1:
+                        bounds=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',dates[0].get('bounds',''))
+                        if not bounds:raise ValueError('오늘 메시지 경계를 확인하지 못했어요.')
+                        lower=int(bounds[4])
+                    elif continuation and previous:
+                        anchors=[n for n in tree.iter('node') if n.get('resource-id')==NATE+'receive_file_name' and n.get('text') in previous]
+                        positions=[re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n.get('bounds','')) for n in anchors]
+                        if not positions or any(p is None for p in positions):raise ValueError('앞서 정리한 자료 이후의 새 첨부 경계를 확인하지 못했어요.')
+                        lower=max(int(p[4]) for p in positions)
+                    else:raise ValueError('최근 화면에서 오늘 날짜 경계를 확인하지 못했어요. 과거 자료를 대신 받지 않습니다.')
                     names=[]
                     for node in tree.iter('node'):
                         if node.get('resource-id')!=NATE+'receive_file_name':continue
                         box=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',node.get('bounds',''))
-                        if box and int(box[2])>=int(bounds[4]):names.append(node.get('text',''))
+                        if box and int(box[2])>=lower and node.get('text') not in previous:names.append(node.get('text',''))
                     if not names or len(names)>60 or len(set(names))!=len(names):raise ValueError('오늘 새 수신 파일 묶음을 하나로 확인하지 못했어요.')
                     groups={}
                     for name in names:
