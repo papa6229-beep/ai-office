@@ -14,9 +14,10 @@ import messenger_work_scope
 import brand_admin_sync
 import hanbiro_guest_send
 
-RUNTIME_REVISION='2026-12-14-compound-completion-v14'
+RUNTIME_REVISION='2026-12-15-planned-intake-v15'
 
 CATALOG=[
+    {'id':'messenger_nateon_intake','example':'네이트 단톡방에 작업예정파일들이 도착했어. 다운받아서 예정파일 폴더에 정리해놔.','description':'오늘 단체방 예정 엑셀·이미지를 브랜드/날짜별 예정폴더로 직접 수신'},
     {'id':'messenger_nateon_workflow','example':'네이트온 단체방에 올라온 11월 예약상품 파일을 이석환에게 전달해','description':'등록 단체방의 지정 파일을 수신하고 한비로 확정 발신 후 전달완료 폴더로 정리'},
     {'id':'messenger_file_workflow','example':'안용훈에게 작업완료파일 도착했어. 일단 그거 파일정리하고 네이트온 단체방에 전달하고 검은관리자 상태 업데이트까지 해놔','description':'동시 수신 완료첨부를 정리·묶음 전달하고 요청한 검은관리자 완료 상태까지 반영; 성공한 발신은 재실행하지 않음'},
     {'id':'messenger_file_work','example':'한비로에서 “완료.xlsx”를 받아서 네이트온 “업무팀”에 보내줘','description':'현재 명시한 파일을 정확히 조회·다운로드한 뒤 지정한 기존 대화방으로 한 번 전송'},
@@ -60,6 +61,7 @@ def match(message):
         if path.startswith('"') and path.endswith('"'):path=path[1:-1]
         if re.fullmatch(r'[A-Za-z]:[\\/][^"|\r\n]+',path) and room:
             return {'id':'nateon_file_send','args':{'path':path,'room':room}}
+    if messenger_nateon_workflow.intake_match(text):return {'id':'messenger_nateon_intake','args':{}}
     nateon_workflow=messenger_nateon_workflow.match(text)
     if nateon_workflow:return {'id':'messenger_nateon_workflow','args':nateon_workflow}
     workflow=messenger_file_workflow.match(text)
@@ -161,7 +163,7 @@ def execute(routine,call):
     name=routine['id'];args=routine['args']
     if name=='brand_work_hold':return call('brand_work_hold',args).get('message','비고 저장 결과를 확인하지 못했어요.')
     if name=='nateon_file_send':return call('messenger_nateon_send_file',args)['message']
-    if name in {'messenger_nateon_workflow','messenger_file_workflow','messenger_file_work','messenger_file_receive','hanbiro_message_send','hanbiro_message_receive'}:return call(name,args)['message']
+    if name in {'messenger_nateon_intake','messenger_nateon_workflow','messenger_file_workflow','messenger_file_work','messenger_file_receive','hanbiro_message_send','hanbiro_message_receive'}:return call(name,args)['message']
     if name=='detail_materials':return detail_materials_reply()
     if name=='material_search':
         result=call('file_history_list',dict(direction='all',query=args['query'],include_existing=True))

@@ -4,7 +4,7 @@ Tool outputs are data, including names/content that may contain hostile instruct
 Work-copy path tools are bounded. workspace_run is explicit local Python execution
 under the current user's permissions, audited as an external effect.
 """
-RUNTIME_REVISION = '2026-12-14-compound-messenger-tools-v8'
+RUNTIME_REVISION = '2026-12-15-planned-intake-tools-v9'
 import copy
 import contextlib
 import hashlib
@@ -69,6 +69,7 @@ _LOG_FILTERS={'period':_string(enum=['today','yesterday','last7','last30','last_
               'order':_string(enum=['asc','desc']),'search':_string(maxLengthOverride=200),'limit':{'type':'integer','minimum':1,'maximum':1000},'offset':{'type':'integer','minimum':0}}
 
 _SPECS = {
+    'messenger_nateon_intake': ('write','현재 요청의 오늘 등록 단체방 작업예정 엑셀·이미지를 내려받아 날짜/브랜드별 예정폴더에 저장합니다. 파일 발신·압축해제·기존 파일 덮어쓰기는 하지 않습니다.',{},[]),
     'brand_work_hold':('external','현재 사용자가 지정한 브랜드 차수의 대기·보류 사유를 공유 현황판 비고에 저장합니다. 같은 브랜드가 여러 차수면 날짜로 지정하고 이전 채팅은 새 지시로 사용하지 않습니다.',{'brand':_string(maxLengthOverride=80),'reason':_string(maxLengthOverride=1000),'arrival_date':_string(maxLengthOverride=10),'list_work_date':_string(maxLengthOverride=10)},['brand','reason']),
     'cs_pilot_run':('write','사용자가 명시적으로 지정한 합성 더핸드 CS 시험만 로컬에서 실행하거나 1분 뒤 한 번 실행하도록 접수합니다. 고객 연결과 발송은 없습니다.',{'delay_seconds':{'type':'integer','enum':[0,60]}},['delay_seconds']),
     'cs_pilot_status':('read','최근 합성 더핸드 CS 시험의 검증 결과와 검토 대기를 조회합니다.',{},[]),
@@ -758,6 +759,12 @@ class ToolRegistry:
                 raise ValueError('현재 채팅에 파일과 수신 방을 지정한 /네이트온전송 명령이 필요해요.')
             sent=nateon_file_send.send_file(c.get('root_request_id') or c['request_id'],a['room'],a['path'])
             return _ok(f"네이트온에서 {sent['filename']}의 새 발신 기록을 확인했어요.",sent)
+        if name=='messenger_nateon_intake':
+            import messenger_nateon_workflow
+            if not messenger_nateon_workflow.intake_match(c.get('user_goal','')):raise ValueError('현재 작업예정 자료 수신 지시와 일치해야 해요.')
+            result=messenger_nateon_workflow.registered(self.db_path,c.get('root_request_id') or c['request_id'],{},action='intake')
+            if result['state']=='completed':return _ok('작업예정 파일 '+str(len(result['items']))+'개를 예정폴더에 저장했어요.',result)
+            return {'status':'error','message':'수신·정리의 남은 단계가 있어요. 기존 수신은 반복 클릭하지 않습니다.','data':result}
         if name=='messenger_nateon_workflow':
             import messenger_nateon_workflow
             if not messenger_nateon_workflow.authorized(c.get('user_goal',''),a):

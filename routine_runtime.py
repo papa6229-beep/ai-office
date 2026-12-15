@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 
 ROOT=Path(__file__).resolve().parent
-REVISION='2026-12-14-compound-file-workflow-v4'
+REVISION='2026-12-15-planned-file-intake-v5'
 
 
 def _batch_guidance():
@@ -71,9 +71,9 @@ def run(request_id=None, *, followup_id=None):
     except FileExistsError:
         old=json.loads(path.read_text(encoding='utf-8'))
         if old.get('signature')!=signature:raise ValueError('같은 요청의 등록 업무가 변경됐어요.')
-        if route['id'] in {'messenger_file_workflow','messenger_nateon_workflow'} and old.get('state') in {'partial','uncertain'}:
+        if route['id'] in {'messenger_file_workflow','messenger_nateon_workflow','messenger_nateon_intake'} and old.get('state') in {'partial','uncertain'}:
             # Only this durable pipeline reconciles existing steps; never replay running/finished work.
-            initial=dict(old,state='running',resumed=True)
+            initial=dict(old,state='running',resumed=True,resume_attempt=int(old.get('resume_attempt',0))+1)
         else:return dict(old,replayed=True,automatic_retry=False)
     result=initial
     try:
@@ -85,7 +85,10 @@ def run(request_id=None, *, followup_id=None):
                 client_id=client.get('id') if isinstance(client,dict) else client
         registry=assistant_tools.ToolRegistry(ROOT/'office.db');calls=[]
         def call(name,args):
-            step=uuid.uuid5(uuid.NAMESPACE_URL,execution_id+':registered:'+str(len(calls))+':'+name).hex
+            attempt=':resume:'+str(initial['resume_attempt']) if initial.get('resume_attempt') else ''
+            # A new invocation may reconcile a durable partial pipeline. Its own
+            # immutable download/send receipts remain the effect identities.
+            step=uuid.uuid5(uuid.NAMESPACE_URL,execution_id+':registered:'+str(len(calls))+':'+name+attempt).hex
             receipt={'tool':name,'status':'error'}
             calls.append(receipt)
             latest=office_relay_context.read_current(request_id)
@@ -101,6 +104,7 @@ def run(request_id=None, *, followup_id=None):
         with office_fastlane.native_control(ROOT/'office.db',request_id):
             message=office_routines.execute(route,call)
         result.update(state='completed' if all(r['status']=='ok' for r in calls) else 'partial',message=message,calls=calls)
+        if result['state']=='completed':result.pop('error_type',None)
     except BaseException as error:
         result.update(state='uncertain',error_type=type(error).__name__,automatic_retry=False);raise
     finally:

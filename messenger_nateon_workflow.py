@@ -29,6 +29,100 @@ def config():
     return value
 
 
+def intake_match(text):
+    return isinstance(text,str) and re.fullmatch(r'네이트(?:온)?\s*(?:상품팀\s*)?(?:단톡방|단체방)에\s*(?:새로\s*)?작업\s*예정\s*파일들?(?:이|가)?\s*(?:도착했어|왔어)[.!]?\s*(?:다운받아서|다운로드해서|내려받아서)\s*예정(?:파일)?\s*폴더에\s*정리(?:해놔|해줘|해둬)[.!]?',text.strip()) is not None
+
+
+@runtime.operation
+def intake(db,rid):
+    """Reuse the official receiver, writing directly into planned brand folders."""
+    import messenger_work_scope as scope,messenger_batch as batch
+    import hanbiro_guest_send as hanbiro,nateon_file_send as nateon
+    import brand_status,received_files,file_operations as ops,office_fastlane,task_control
+    from messenger_file_routines import _authorize_send
+    current=scope.current(rid)
+    if not intake_match(current['goal']):raise ValueError('현재 작업예정 자료 수신·정리 지시를 확인하세요.')
+    ident=current['operation_id'];path=sender.PRIVATE/'nateon-intakes'/(ident+'.json')
+    def authorize():scope.require(rid,ident,current['signature']);_authorize_send(db,rid)
+    authorize();cfg=config()
+    with batch._locked(batch._item_id(ident,'intake','lock')),office_fastlane.native_control(db,rid):
+        plan=json.loads(path.read_text('utf-8')) if path.exists() else dict(request_id=rid,operation_id=ident,state='selecting',room=cfg['room'],items=[])
+        def save():plan['timings']=runtime.metrics();sender._save(path,plan)
+        if plan['state']=='completed':return plan
+        if plan['room']!=cfg['room']:raise ValueError('등록 단체방이 바뀌었어요.')
+        try:
+            with hanbiro.connected() as guest:
+                tree=nateon._open_chat(guest,plan['room'])
+                if not plan['items']:
+                    today=dt.datetime.now(TZ);label=f'{today.month}월{today.day}일'
+                    dates=[n for n in tree.iter('node') if n.get('package')==nateon.NATE and re.sub(r'\s+','',n.get('text','')).startswith(label)]
+                    if len(dates)!=1:raise ValueError('최근 화면에서 오늘 날짜 경계를 확인하지 못했어요. 과거 자료를 대신 받지 않습니다.')
+                    bounds=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',dates[0].get('bounds',''))
+                    if not bounds:raise ValueError('오늘 메시지 경계를 확인하지 못했어요.')
+                    names=[]
+                    for node in tree.iter('node'):
+                        if node.get('resource-id')!=NATE+'receive_file_name':continue
+                        box=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',node.get('bounds',''))
+                        if box and int(box[2])>=int(bounds[4]):names.append(node.get('text',''))
+                    if not names or len(names)>60 or len(set(names))!=len(names):raise ValueError('오늘 새 수신 파일 묶음을 하나로 확인하지 못했어요.')
+                    groups={}
+                    for name in names:
+                        ops._name(name)
+                        if Path(name).suffix.casefold() in {'.xlsx','.xls','.csv'}:groups[name]=received_files._group(Path(name))
+                    if not groups:raise ValueError('작업용 엑셀이 없는 자료는 임의로 예정 차수에 배치하지 않습니다.')
+                    normal=lambda v:re.sub(r'[^a-z0-9가-힣]','',v.casefold())
+                    root,_=brand_status._config();planned=ops._guard(root/'작업용파일_전달예정');items=[]
+                    for name in names:
+                        if name in groups:group=groups[name]
+                        else:
+                            if Path(name).suffix.casefold() not in {'.zip','.7z','.rar','.jpg','.jpeg','.png','.gif','.webp'}:raise ValueError('지원 작업자료 종류가 아니에요: '+name)
+                            matches=set(g for g in groups.values() if normal(g[1][11:]) in normal(name))
+                            if len(matches)!=1:raise ValueError('이미지와 예정 엑셀의 브랜드가 하나로 연결되지 않아요: '+name)
+                            group=next(iter(matches))
+                        items.append(dict(name=name,destination=str(planned/group[0]/group[1])))
+                    plan.update(items=items,day=today.date().isoformat(),state='receiving');save()
+                for index,item in enumerate(plan['items']):
+                    authorize();target=Path(item['destination']);ops._guard(ops._nearest(target))
+                    if not target.is_dir():
+                        result=office_fastlane.run_files(db,[dict(op='mkdir',parent=ops.observe(target.parent),name=ops._name(target.name))],'작업예정 브랜드 폴더',batch._item_id(ident,'intake-folder',str(index)),root_request_id=rid)
+                        if result['state']!='completed':raise ValueError('예정폴더 생성이 완료되지 않았어요.')
+                    ops._guard(target)
+                    if item.get('received'):
+                        if sender._file_digest(Path(item['received']['path']))!=item['received']['sha256']:raise ValueError('저장한 예정파일 내용이 바뀌었어요.')
+                        continue
+                    if item['name'] not in _card_names(tree):_,tree=_select(guest,plan['room'],item['name'])
+                    item['preserve_existing']=ident;save()
+                    remote=_stored(guest,item['name']) if item.get('download_requested') else None
+                    destination=target/item['name']
+                    if remote and destination.is_file():
+                        actual=_shell(guest,'sha256sum '+shlex.quote(remote),timeout=180).split()[0]
+                        if sender._file_digest(destination)!=actual:
+                            if not item.get('host_backup_actions'):
+                                root,_=brand_status._config();archive=root/'이전 수신자료'/plan['day']/target.name
+                                actions=[];made={}
+                                def parent(folder):
+                                    if folder in made:return dict(parent_action=made[folder])
+                                    if folder.is_dir():return dict(parent=ops.observe(folder))
+                                    base=parent(folder.parent);key='archive-'+str(len(made))
+                                    actions.append(dict(op='mkdir',id=key,name=ops._name(folder.name),**base));made[folder]=key
+                                    return dict(parent_action=key)
+                                base=parent(archive)
+                                actions.append(dict(op='move',source=ops.observe(destination),**base))
+                                item['host_backup_actions']=actions;save()
+                            result=office_fastlane.run_files(db,item['host_backup_actions'],'기존 예정파일 내용 보존',batch._item_id(ident,'intake-previous',str(index)),root_request_id=rid)
+                            item['host_backup_job']=result;save()
+                            if result['state']!='completed':raise ValueError('기존 예정파일 보관을 확인하지 못했어요.')
+                            job=ops.load(db,result['job_id'])
+                            item['host_backup_path']=next(a['destination'] for a in job['actions'] if a['op']=='move');save()
+                    result=_receive(guest,item,target,save,authorize,tree)
+                    if not result:plan['state']='receive_pending';save();return plan
+                    item['received']=result;save();tree=guest.tree()
+                plan['state']='completed';plan.pop('error',None);save();return plan
+        except task_control.Stopped:plan['state']='stopped';save();raise
+        except Exception as error:
+            plan.update(state='needs_reconciliation',error=str(error)[:400] if isinstance(error,ValueError) else type(error).__name__);save();return plan
+
+
 def match(text):
     text = text.strip().rstrip('.!').strip()
     pattern = (r'네이트온\s*(?:상품팀\s*)?단체방(?:에서|에\s*올라온|에\s*온)\s*'
@@ -106,7 +200,24 @@ def _download(guest, name, tree, save, authorize, item):
     if remote:
         if item.get('download_requested'):
             return remote
-        raise ValueError('기기에 같은 이름의 기존 파일이 있어 새 첨부와 구분해야 해요. 임의로 재사용하지 않습니다.')
+        ident=item.get('preserve_existing','')
+        if not re.fullmatch('[a-f0-9]{32}',ident):
+            raise ValueError('기기에 같은 이름의 기존 파일이 있어 새 첨부와 구분해야 해요. 임의로 재사용하지 않습니다.')
+        # Keep the old guest copy without consuming another copy's disk space.
+        # Only the intake's explicit current-request namespace can opt in.
+        digest=_shell(guest,'sha256sum '+shlex.quote(remote),timeout=180).split()[0]
+        backup='/sdcard/Download/NateOn/.aemeath-preserved/'+ident+'/'+name
+        previous=item.get('previous_remote')
+        expected=dict(path=remote,backup=backup,sha256=digest)
+        if previous and previous!=expected:raise ValueError('기존 기기 보관본의 내용이 바뀌었어요.')
+        item['previous_remote']=expected;save();authorize()
+        command=('set -e\nsource='+shlex.quote(remote)+'\ntarget='+shlex.quote(backup)+'\n'
+                 +'test "$(sha256sum "$source" | cut -d " " -f 1)" = '+shlex.quote(digest)+'\n'
+                 +'test ! -e "$target"\nmkdir -p '+shlex.quote(str(Path(backup).parent).replace('\\','/'))+'\n'
+                 +'mv -n "$source" "$target"\ntest ! -e "$source"\nsha256sum "$target"')
+        preserved=_shell(guest,command,timeout=180).split()[0]
+        if preserved!=digest:raise ValueError('기기 보관본 이동 결과를 확인하지 못했어요.')
+        item['previous_remote_preserved']=True;save()
     if item.get('download_requested'):
         # A pending download is reconciled, never re-clicked on every invocation.
         return None
@@ -303,13 +414,13 @@ def run(db, rid, args):
         return plan
 
 
-def registered(db, rid, args):
+def registered(db, rid, args, *, action='forward'):
     import subprocess
     from messenger_attachments import _runtime
     import task_control
     task_control.checkpoint()
     result = subprocess.run([str(_runtime()), '-X', 'utf8', str(Path(__file__).resolve())],
-        input=json.dumps(dict(db=str(Path(db).resolve()), request_id=rid, args=args), ensure_ascii=False),
+        input=json.dumps(dict(db=str(Path(db).resolve()), request_id=rid, args=args,action=action), ensure_ascii=False),
         text=True, encoding='utf-8', capture_output=True, timeout=1800,
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode:
@@ -327,7 +438,7 @@ if __name__ == '__main__':
     import task_control
     try:
         payload = json.load(sys.stdin)
-        response = dict(data=run(payload['db'], payload['request_id'], payload['args']))
+        response = dict(data=intake(payload['db'],payload['request_id']) if payload.get('action')=='intake' else run(payload['db'], payload['request_id'], payload['args']))
     except task_control.Stopped:
         response = dict(stopped=True)
     except Exception as error:
