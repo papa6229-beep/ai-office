@@ -34,9 +34,14 @@ def run(db,request_id,args):
     import messenger_batch as batch,messenger_send as sender
     import messenger_nateon_workflow as nateon,task_control
     from messenger_file_routines import _authorize_send
-    boundary=scope.current(request_id);operation_id=boundary['operation_id']
+    boundary=scope.current(request_id,phase='assignment');operation_id=boundary['operation_id']
     if not authorized(boundary['goal'],args['recipient']):
         raise ValueError('현재 원문의 우선 작업 배정 대상과 일치해야 해요.')
+    if boundary['phase']:
+        import messenger_file_workflow
+        prior=messenger_file_workflow._path(boundary['phases']['completion'])
+        if not prior.exists() or json.loads(prior.read_text('utf-8')).get('state')!='completed':
+            raise ValueError('완료파일 전달과 관리자 완료 반영을 먼저 확인해야 해요.')
     if set(args)!={'recipient','sample_id','path','sha256'} or not isinstance(args['sample_id'],int) or isinstance(args['sample_id'],bool):
         raise ValueError('선택한 관리자 차수·수신자·엑셀 원본을 확인해 주세요.')
     def authorize():
@@ -50,7 +55,7 @@ def run(db,request_id,args):
         def save():plan['timings']=runtime.metrics();sender._save(path,plan)
         if plan['state']=='completed':
             if not plan.get('admin_finish'):
-                plan['admin_finish']=admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'));save()
+                plan['admin_finish']=admin.finish(boundary['admin_request_id'],plan['admin_space_id'],path.parent/(operation_id+'-admin'));save()
             return plan
         try:
             if not plan.get('admin_plan'):
@@ -69,10 +74,15 @@ def run(db,request_id,args):
                 if len(admin.normal(row.get('supplier_name'))) < 2 or admin.normal(row['supplier_name']) not in admin.normal(original.name):
                     raise ValueError('선택한 차수의 브랜드와 엑셀 파일명이 일치하지 않아요.')
                 day=dt.datetime.now(admin.TZ).date().isoformat()
-                plan['text']=f"다음 작업은 {row['supplier_name']}입니다. 검은관리자 우선순위와 예정파일을 대조한 작업용 엑셀입니다. 해당 파일로 작업 진행 부탁드립니다. 이미지는 별도로 전달하지 않았습니다."
+                identity={k:row[k] for k in ('supplier_name','warehouse_arrival_date','sample_group')}
+                label=str(row.get('memo') or '').strip()
+                display=row['supplier_name']
+                if label and '\n' not in label and len(label)<=40 and admin.normal(label) in admin.normal(original.name):
+                    identity['memo_label']=label;display=label+'('+row['supplier_name']+')'
+                plan['text']=f"다음 작업은 {display}입니다. 검은관리자 우선순위와 예정파일을 대조한 작업용 엑셀입니다. 해당 파일로 작업 진행 부탁드립니다. 이미지는 별도로 전달하지 않았습니다."
                 plan['admin_plan']=dict(event_id=operation_id+':assigned',batch_id='sample-'+str(row['id']),status='진행중',
                     worker=args['recipient'],start_date=day,remarks=day+' '+args['recipient']+' 작업용 엑셀·작업지시 전달 확인.',
-                    targets=[dict(id=row['id'],tab=row['tab'],identity={k:row[k] for k in ('supplier_name','warehouse_arrival_date','sample_group')},
+                    targets=[dict(id=row['id'],tab=row['tab'],identity=identity,
                                   expected={k:row.get(k) for k in admin.FIELDS})])
                 delivered=ops._guard(Path(nateon.config()['delivered_root']))
                 relative=original.relative_to(planned)
@@ -107,11 +117,11 @@ def run(db,request_id,args):
                 if sender._file_digest(Path(actual))!=args['sha256']:raise ValueError('전달완료 파일 내용이 달라요.')
                 plan['filed_path']=actual;save()
             authorize()
-            plan['admin_result']=brand_admin_sync.run([plan['admin_plan']],space_id=plan['admin_space_id'],finish=False,request_id=operation_id)
+            plan['admin_result']=brand_admin_sync.run([plan['admin_plan']],space_id=plan['admin_space_id'],finish=False,request_id=boundary['admin_request_id'])
             if {item.get('sample_id') for item in plan['admin_result']['items']}!={args['sample_id']} or not all(item['state'] in {'verified','unchanged'} for item in plan['admin_result']['items']):
                 plan['state']='admin_needs_reconciliation';save();return plan
-            plan['state']='completed';save()
-            plan['admin_finish']=admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'));save()
+            plan['state']='completed';plan.pop('error',None);save()
+            plan['admin_finish']=admin.finish(boundary['admin_request_id'],plan['admin_space_id'],path.parent/(operation_id+'-admin'));save()
             return plan
         except task_control.Stopped:plan['state']='stopped';save();raise
         except Exception as error:

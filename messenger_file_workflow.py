@@ -78,12 +78,12 @@ def _select(sender_name,query):
     return [{k:r[k] for k in ('ref','name','size','room','sender','posted')} for r in sorted(selected,key=lambda r:r['ref'])]
 
 @runtime.operation
-def run(db,rid,args):
+def run(db,rid,args,*,defer_admin=False):
     import messenger_send as sender,messenger_batch as batch
     import messenger_attachments as attachments,office_fastlane,file_operations as ops
     import office_current_task,brand_status,task_control,messenger_work_scope
     from messenger_file_routines import _authorize_send
-    scope=messenger_work_scope.current(rid)
+    scope=messenger_work_scope.current(rid,phase='completion')
     args=canonical(args)
     if match(scope['goal'])!=args:raise ValueError('현재 원문의 파일전달 계획과 일치하지 않아요.')
     operation_id=scope['operation_id']
@@ -98,7 +98,7 @@ def run(db,rid,args):
         def save():
             plan['timings']=runtime.metrics();sender._save(path,plan)
         if plan['state']=='completed':
-            if args.get('admin_update') and not plan.get('admin_finish'):
+            if args.get('admin_update') and not plan.get('admin_finish') and not scope['phase']:
                 import messenger_work_admin
                 plan['admin_finish']=messenger_work_admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'));save()
             return plan
@@ -117,12 +117,6 @@ def run(db,rid,args):
                     plan['recipient']=messenger_nateon_workflow.config()['room']
                 else:plan['recipient']=args['recipient']
                 save()
-            if args.get('admin_update') and not plan.get('admin_plans'):
-                import messenger_work_admin
-                with runtime.stage('admin_preflight'):
-                    samples=messenger_work_admin.observe(rid,operation_id,plan,save)
-                    plan['admin_plans']=messenger_work_admin.completion_plans(samples,plan['items'],args['sender'],operation_id)
-                    save()
             for item in plan['items']:
                 authorize();task_control.checkpoint()
                 if not item.get('download_id'):
@@ -194,15 +188,23 @@ def run(db,rid,args):
             if result['state']=='sent' and args.get('admin_update'):
                 import brand_admin_sync,messenger_work_admin
                 authorize()
+                if defer_admin:
+                    plan['state']='awaiting_admin';save();return plan
+                if not plan.get('admin_plans'):
+                    with runtime.stage('admin_preflight'):
+                        samples=messenger_work_admin.observe(rid,operation_id,plan,save)
+                        plan['admin_plans']=messenger_work_admin.completion_plans(samples,plan['items'],args['sender'],operation_id)
+                        save()
                 plan['state']='updating_admin';save()
                 with runtime.stage('admin_update'):
-                    plan['admin_result']=brand_admin_sync.run(plan['admin_plans'],space_id=plan['admin_space_id'],finish=False,request_id=operation_id)
+                    plan['admin_result']=brand_admin_sync.run(plan['admin_plans'],space_id=plan['admin_space_id'],finish=False,request_id=scope['admin_request_id'])
                 expected={target['id'] for p in plan['admin_plans'] for target in p['targets']}
                 actual={item.get('sample_id') for item in plan['admin_result']['items']}
                 if actual!=expected or not all(i['state'] in {'verified','unchanged'} for i in plan['admin_result']['items']):
                     plan['state']='admin_needs_reconciliation';save();return plan
-                plan['state']='completed';save()
-                plan['admin_finish']=messenger_work_admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'))
+                plan['state']='completed';plan.pop('error',None);save()
+                if not scope['phase']:
+                    plan['admin_finish']=messenger_work_admin.finish(operation_id,plan['admin_space_id'],path.parent/(operation_id+'-admin'))
                 save()
             return plan
         except BaseException as error:
@@ -218,12 +220,12 @@ def run(db,rid,args):
             if not isinstance(error,Exception):raise
             return plan
 
-def registered(db,rid,args):
+def registered(db,rid,args,*,defer_admin=False):
     from messenger_attachments import _runtime
     import task_control
     task_control.checkpoint()
     result=subprocess.run([str(_runtime()),'-X','utf8',str(Path(__file__).resolve())],
-        input=json.dumps(dict(db=str(Path(db).resolve()),request_id=rid,args=args),ensure_ascii=False),
+        input=json.dumps(dict(db=str(Path(db).resolve()),request_id=rid,args=args,defer_admin=defer_admin),ensure_ascii=False),
         text=True,encoding='utf-8',capture_output=True,timeout=1800,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if result.returncode:raise ValueError('파일전달 작업이 중단됐어요. 기존 작업기록을 확인하고 재전송하지 마세요.')
     response=json.loads(result.stdout)
@@ -233,7 +235,7 @@ def registered(db,rid,args):
 
 if __name__=='__main__':
     try:
-        p=json.load(sys.stdin);response=dict(data=run(p['db'],p['request_id'],p['args']))
+        p=json.load(sys.stdin);response=dict(data=run(p['db'],p['request_id'],p['args'],defer_admin=bool(p.get('defer_admin',False))))
     except BaseException as error:
         import task_control
         if isinstance(error,task_control.Stopped):response=dict(stopped=True)

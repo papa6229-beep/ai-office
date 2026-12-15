@@ -16,10 +16,11 @@ def normal(value):
 def observe(root_request_id,operation_id,plan,save):
     import brand_admin_sync
     import messenger_work_scope
-    messenger_work_scope.current(root_request_id)
+    scope=messenger_work_scope.current(root_request_id)
+    if operation_id not in scope['operation_ids']:raise ValueError('현재 관리자 작업 단계를 확인하세요.')
     try:
         result=brand_admin_sync.run([],space_id=plan.get('admin_space_id'),finish=False,
-                                    observe=True,request_id=operation_id)
+                                    observe=True,request_id=scope['admin_request_id'])
     except brand_admin_sync.AdminSyncError as error:
         if error.result.get('space_id'):plan['admin_space_id']=error.result['space_id']
         plan['admin_error']=error.result

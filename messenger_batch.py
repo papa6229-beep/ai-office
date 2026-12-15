@@ -44,7 +44,7 @@ def _authorize(db, request_id, expected=None, *, root_request_id=None):
     _authorize_send(db, root_request_id)
     if root_request_id!=request_id:
         import messenger_work_scope
-        if messenger_work_scope.current(root_request_id)['operation_id']!=request_id:
+        if request_id not in messenger_work_scope.current(root_request_id)['operation_ids']:
             raise ValueError('전송 작업이 현재 추가 지시와 일치하지 않아요.')
     signature = hashlib.sha256(json.dumps({key: boundary.get(key) for key in (
         'source', 'thread_id', 'user_message', 'followups', 'input_revision', 'followup_input_id')},
