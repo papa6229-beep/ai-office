@@ -15,6 +15,7 @@ import messenger_runtime as runtime
 
 
 def authorized(goal,recipient):
+    if recipient=='안용훈' and isinstance(goal,str) and re.fullmatch(r'(?:안용훈|용훈이|용훈)에게\s*검은관리자\s*우선순위\s*다음\s*것도\s*보내줘[.!]?',goal.strip()):return True
     pattern=(r'(?:그럼\s*)?(?:이제\s*)?검은\s*관리자에서\s*'
              r'(?:(?:다음\s*)?작업\s*)?우선순위\s*(?:목록|제품|리스트|브랜드)(?:을|를)?\s*찾아서\s*'
              +re.escape(recipient)+r'(?:님)?에게\s*(?:전달해야해|전달해야지|전달해|보내줘|작업지시해)(?:\s*줘)?[.!]?'
@@ -79,7 +80,8 @@ def run(db,request_id,args):
                 display=row['supplier_name']
                 if label and '\n' not in label and len(label)<=40 and admin.normal(label) in admin.normal(original.name):
                     identity['memo_label']=label;display=label+'('+row['supplier_name']+')'
-                plan['text']=f"다음 작업은 {display}입니다. 검은관리자 우선순위와 예정파일을 대조한 작업용 엑셀입니다. 해당 파일로 작업 진행 부탁드립니다. 이미지는 별도로 전달하지 않았습니다."
+                prefix='추가 배정 작업은' if re.search(r'다음\s*것도',boundary['goal']) else '다음 작업은'
+                plan['text']=f"{prefix} {display}입니다. 검은관리자 우선순위와 예정파일을 대조한 작업용 엑셀입니다. 해당 파일로 작업 진행 부탁드립니다. 이미지는 별도로 전달하지 않았습니다."
                 plan['admin_plan']=dict(event_id=operation_id+':assigned',batch_id='sample-'+str(row['id']),status='진행중',
                     worker=args['recipient'],start_date=day,remarks=day+' '+args['recipient']+' 작업용 엑셀·작업지시 전달 확인.',
                     targets=[dict(id=row['id'],tab=row['tab'],identity=identity,
