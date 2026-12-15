@@ -145,7 +145,7 @@ def parts(text,thread_id,host,message_id,allow_files=False):
     return result
 
 
-def _regular(path):
+def _regular(path,*,allow_directory=False):
     if os.name!='nt' or ctypes.windll.kernel32.GetDriveTypeW(str(path.drive)+'\\') not in {2,3,6}:
         raise ValueError('현재 PC의 로컬 파일만 열 수 있어요.')
     for part in (path,*path.parents):
@@ -153,7 +153,8 @@ def _regular(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0)&0x400:
             raise ValueError('연결된 경로 대신 실제 파일을 확인해 주세요.')
     info=path.stat()
-    if not stat.S_ISREG(info.st_mode):raise ValueError('다운로드할 파일이 아니에요.')
+    if not stat.S_ISREG(info.st_mode) and not (allow_directory and stat.S_ISDIR(info.st_mode)):
+        raise ValueError('다운로드할 파일이 아니에요.' if not allow_directory else '현재 파일·폴더 위치를 확인해 주세요.')
     return info
 
 
@@ -165,7 +166,7 @@ def folder_target(identifier):
     if not raw:raise ValueError('파일 링크를 갱신하려면 대화를 다시 열어 주세요.')
     path=_local(raw)
     if path is None:raise ValueError('이 파일 위치는 열 수 없어요.')
-    try:_regular(path)
+    try:_regular(path,allow_directory=True)
     except OSError:raise ValueError('파일이 이동되었거나 저장 위치를 확인할 수 없어요.') from None
     return path
 
@@ -174,7 +175,7 @@ def reveal_folder(identifier):
     path=folder_target(identifier)
     # Reuse the existing Shell item-ID route; never execute the linked file.
     import file_history
-    file_history._show_in_explorer(path)
+    file_history._show_in_explorer(path,open_directory=path.is_dir())
     return {'dispatched':True,'mode':'code','model_calls':0,
             'message':'탐색기에 파일이 있는 폴더를 열도록 요청했어요.'}
 

@@ -252,7 +252,7 @@ def reveal(db,ident):
                 message='탐색기에 해당 파일 위치 표시를 요청했어요.')
 
 
-def _show_in_explorer(path):
+def _show_in_explorer(path,*,open_directory=False):
     """Use Shell item IDs: Explorer's command-line quoting loses spaced paths."""
     shell=ctypes.WinDLL('shell32');ole=ctypes.WinDLL('ole32')
     shell.SHParseDisplayName.argtypes=[ctypes.c_wchar_p,ctypes.c_void_p,ctypes.POINTER(ctypes.c_void_p),ctypes.c_ulong,ctypes.c_void_p]
@@ -265,11 +265,13 @@ def _show_in_explorer(path):
     ole.CoUninitialize.argtypes=[];ole.CoUninitialize.restype=None
     initialized=ole.CoInitializeEx(None,2);folder=ctypes.c_void_p();item=ctypes.c_void_p()
     try:
-        for value,target in ((str(path.parent),folder),(str(path),item)):
+        targets=[(str(path if open_directory else path.parent),folder)]
+        if not open_directory:targets.append((str(path),item))
+        for value,target in targets:
             if shell.SHParseDisplayName(value,None,ctypes.byref(target),0,None)<0:
                 raise ValueError('현재 파일 위치를 탐색기에서 확인하지 못했어요.')
-        children=(ctypes.c_void_p*1)(shell.ILFindLastID(item))
-        if shell.SHOpenFolderAndSelectItems(folder,1,children,0)<0:
+        children=None if open_directory else (ctypes.c_void_p*1)(shell.ILFindLastID(item))
+        if shell.SHOpenFolderAndSelectItems(folder,0 if open_directory else 1,children,0)<0:
             raise ValueError('현재 파일 폴더를 탐색기에서 열지 못했어요.')
     finally:
         if item.value:ole.CoTaskMemFree(item)
