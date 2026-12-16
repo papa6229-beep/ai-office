@@ -28,6 +28,8 @@ def _db(db):
             c.execute("CREATE TABLE IF NOT EXISTS received_sources(id TEXT PRIMARY KEY,label TEXT NOT NULL,root TEXT NOT NULL,initialized INTEGER NOT NULL DEFAULT 0,error TEXT NOT NULL DEFAULT '',scanned REAL)")
             c.execute('CREATE TABLE IF NOT EXISTS received_items(id TEXT PRIMARY KEY,source TEXT NOT NULL,path TEXT NOT NULL,meta TEXT NOT NULL,state TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,target TEXT NOT NULL DEFAULT \'\',job TEXT NOT NULL DEFAULT \'\',rule TEXT NOT NULL DEFAULT \'\',error TEXT NOT NULL DEFAULT \'\')')
             c.execute('CREATE INDEX IF NOT EXISTS received_items_state ON received_items(state,created DESC)')
+            c.execute('CREATE INDEX IF NOT EXISTS received_items_source_path ON received_items(source,path)')
+            c.execute("CREATE INDEX IF NOT EXISTS received_organized_path ON received_items(path,updated DESC) WHERE state='organized'")
             c.execute('CREATE TABLE IF NOT EXISTS received_rules(id TEXT PRIMARY KEY,title TEXT NOT NULL,data TEXT NOT NULL,uses INTEGER NOT NULL DEFAULT 0,updated REAL NOT NULL)')
             yield c
     finally:c.close()
@@ -121,18 +123,27 @@ def scan(db):
     for source in sources:
         try:
             root=ops._guard(Path(source['root']),True);entries=[];now=time.time()
-            for path in root.iterdir():
-                if not path.is_file() or path.name.startswith('.') or path.suffix.lower() in {'.tmp','.partial','.crdownload','.download'}:continue
+            with os.scandir(root) as listing:
+                files=[entry for entry in listing if not entry.name.startswith('.') and entry.is_file(follow_symlinks=False)]
+            for entry in files:
+                path=Path(entry.path)
+                if path.suffix.lower() in {'.tmp','.partial','.crdownload','.download'}:continue
                 try:
+                    if entry.stat(follow_symlinks=False).st_file_attributes & (2|4):continue
                     meta=transfer.metadata(path)
-                    if path.stat().st_file_attributes & (2|4):continue
+                    if meta['kind']!='file':continue
                 except (OSError,ValueError):continue
                 raw=json.dumps(meta,sort_keys=True);ident=hashlib.sha256((source['id']+'|'+str(path)+'|'+raw).encode()).hexdigest()
                 entries.append((ident,path,raw,meta))
             current={e[0] for e in entries}
             with LOCK,_db(db) as c:
+                known={}
+                for offset in range(0,len(entries),400):
+                    ids=[entry[0] for entry in entries[offset:offset+400]]
+                    sql='SELECT id,state,created FROM received_items WHERE id IN ('+','.join('?'*len(ids))+')'
+                    known.update((row['id'],row) for row in c.execute(sql,ids))
                 for ident,path,raw,meta in entries:
-                    old=c.execute('SELECT * FROM received_items WHERE id=?',(ident,)).fetchone()
+                    old=known.get(ident)
                     if not old:
                         c.execute("UPDATE received_items SET state='changed' WHERE source=? AND path=? AND id<>? AND state IN ('pending','ready','existing')",(source['id'],str(path),ident))
                         c.execute('INSERT INTO received_items(id,source,path,meta,state,created,updated) VALUES(?,?,?,?,?,?,?)',(ident,source['id'],str(path),raw,'existing' if not source['initialized'] else 'pending',now,now))
@@ -252,7 +263,7 @@ def ensure_worker(db):
                 scan(db)
                 with LOCK,_db(db) as c:
                     rules=[r for r in _rules(c) if r['data']['automatic']]
-                    items=[dict(r) for r in c.execute("SELECT * FROM received_items WHERE state='ready'")]
+                    items=[dict(r) for r in c.execute("SELECT * FROM received_items WHERE state='ready'")] if rules else []
                 for item in items:
                     matches=[r for r in rules if _matches(item,r)]
                     if len(matches)==1:

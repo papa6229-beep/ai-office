@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 
-BRIDGE_REVISION = '2026-11-19-handshake-reconnect-v3'
+BRIDGE_REVISION = '2026-12-16-metadata-preflight-v4'
 ROOT=Path(__file__).resolve().parent
 CONFIG=ROOT/'local_backups'/'desktop-chat'/'connection.json'
 _serial=threading.Lock()
@@ -255,13 +255,15 @@ def connection(config=None,*,reuse=False):
     if not config:raise BridgeError('현재 Codex 대화 연결이 설정되지 않았어요.',code='configuration_missing')
     client=_borrow(config) if reuse else None
     failures=[]
-    for pipe in ([] if client else list(_pipes(config))[:5]):
+    from itertools import islice
+    for pipe in (() if client else islice(_pipes(config),5)):
         # Initialization and preflight are read-only. A slow local app may
         # recover on the same endpoint; no prompt or business action is sent.
         for attempt in range(2):
             started=time.monotonic()
             try:
-                client=DesktopClient(config,pipe);data=client.read(1,400)
+                client=DesktopClient(config,pipe)
+                data=client.tool('read_thread',{'threadId':config['thread_id'],'includeTurns':False})
                 thread=data.get('thread',{})
                 if thread.get('id')!=config['thread_id'] or Path(thread.get('cwd','')).resolve()!=ROOT:
                     raise BridgeError('연결한 Codex 대화의 작업 폴더가 달라요.',code='context_mismatch')
@@ -297,6 +299,7 @@ def connection(config=None,*,reuse=False):
 def _db(db):
     c=sqlite3.connect(str(db),timeout=15);c.row_factory=sqlite3.Row
     c.execute('CREATE TABLE IF NOT EXISTS desktop_chat_requests (id TEXT PRIMARY KEY,data TEXT NOT NULL)')
+    c.execute("CREATE INDEX IF NOT EXISTS desktop_chat_thread_created ON desktop_chat_requests(json_extract(data,'$.thread_id'),CAST(json_extract(data,'$.created') AS REAL))")
     return c
 
 

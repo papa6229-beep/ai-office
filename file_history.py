@@ -88,9 +88,19 @@ def _sync(c):
     for item in _rows(c,'received_items'):
         ident='in:'+item['id'];prev=old.get(ident,{})
         d=downloads.get(_key(item['path']),{});m=native.get(d.get('ref'),{})
-        meta=json.loads(item['meta']);person=m.get('sender') or prev.get('person','')
-        verified=bool(m or prev.get('person_origin')=='messenger')
         source='hanbiro' if d else item['source'] if item['source']=='nateon' else 'downloads'
+        meta=json.loads(item['meta'])
+        # Intake IDs include the source, path and metadata. Rebuild if state
+        # changed, if enrichment exists, or when a previous link disappeared.
+        if (prev and not d and not prev.get('ref') and prev.get('source')==source
+                and prev.get('updated')==item['updated'] and prev.get('state')==item['state']
+                and prev.get('job')==item['job'] and prev.get('error')==item['error']
+                and prev.get('received_at')==item['created'] and prev.get('original_path')==item['path']
+                and prev.get('base_path')==(item['target'] if item['state']=='organized' else item['path'])
+                and prev.get('metadata')==meta):
+            continue
+        person=m.get('sender') or prev.get('person','')
+        verified=bool(m or prev.get('person_origin')=='messenger')
         records.append(dict(id=ident,direction='in',intake_id=item['id'],name=Path(item['path']).name,
             size=meta['size'],source=source,person=person,person_origin='messenger' if verified else 'unknown',
             room=m.get('room') or prev.get('room',''),ref=d.get('ref',''),sha256=d.get('sha256',''),
@@ -102,7 +112,7 @@ def _sync(c):
     outgoing=ROOT/'.provider_runtime/messenger/outgoing'
     if outgoing.is_dir():
         for p in outgoing.glob('*.json'):
-            if not re.fullmatch('[0-9a-f]{32}\.json',p.name) or p.is_symlink() or p.stat().st_size>65536:continue
+            if not re.fullmatch(r'[0-9a-f]{32}\.json',p.name) or p.is_symlink() or p.stat().st_size>65536:continue
             d=json.loads(p.read_text('utf-8'))
             if d.get('state')=='prepared':continue
             records.append(dict(id='out:'+p.stem,direction='out',name=d['name'],size=d['size'],source='hanbiro',
@@ -111,10 +121,12 @@ def _sync(c):
                 original_path=d['path'],base_path=d['path'],base_time=d.get('started',0),
                 server_verified=d.get('server_bytes_verified',False),message_id=d.get('message_id','')))
     for record in records:
-        data=json.dumps(record,ensure_ascii=False,sort_keys=True)
         if old.get(record['id'])!=record:
+            data=json.dumps(record,ensure_ascii=False,sort_keys=True)
+            old[record['id']]=record
             c.execute('INSERT OR REPLACE INTO file_history_records VALUES(?,?,?)',(record['id'],record['direction'],data))
     c.commit()
+    return old
 
 
 def _moves(c):
@@ -153,11 +165,10 @@ def _current(row,moves):
 
 def _all(db,predicate=None,*,resolve=True):
     with LOCK,closing(_db(db)) as c:
-        _sync(c);moves=_moves(c)
+        records=_sync(c);moves=_moves(c)
         people={r['id']:r['person'] for r in c.execute('SELECT * FROM file_history_people')}
         result=[]
-        for r in c.execute('SELECT data FROM file_history_records'):
-            row=json.loads(r['data'])
+        for row in records.values():
             if row['id'] in people:row.update(person=people[row['id']],person_origin='user')
             if predicate and not predicate(row):continue
             result.append(row)

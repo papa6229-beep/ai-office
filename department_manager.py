@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = '224a35ee-4cb1-4bb3-9805-030ee05ce064'
-RUNTIME_REVISION = '2026-10-29-team-inbox-delta-v3'
+RUNTIME_REVISION = '2026-12-16-section-receipts-v4'
 NOTION = 'https://app.notion.com/p/3560c6e85a0c4908b6c8d4986ca08676'
 CONCEPT = 'https://app.notion.com/p/4052c59984ce8174958ad9f71c0b6503'
 SEEDS = [('hq','운영본부 · 에이메스','01a13305-2586-7e53-956b-d1f6b9aeab93'),
@@ -181,6 +181,23 @@ def _context_digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 
+def _metadata_delta(metadata,current,previous):
+    # Only receipts acknowledged by the receiver are eligible as a base.
+    parts={k:v for k,v in metadata.items() if k!='collaboration'}
+    parts.update({'collaboration.'+k:v for k,v in metadata['collaboration'].items()})
+    hashes=current['metadata_parts']={k:_context_digest(v) for k,v in parts.items()}
+    prior=previous.get('metadata_parts',{})
+    if not prior:return dict(metadata)
+    removed=sorted(prior.keys()-hashes.keys())
+    delta={'removed_metadata_keys':removed} if removed else {}
+    for key,value in parts.items():
+        if hashes[key]==prior.get(key):continue
+        if key.startswith('collaboration.'):
+            delta.setdefault('collaboration',{})[key.split('.',1)[1]]=value
+        else:delta[key]=value
+    return delta
+
+
 def context(db, thread):
     """Send active resource changes only; unchanged knowledge remains in the chat."""
     from office_relay_context import ROUTINE_EXECUTION
@@ -208,6 +225,7 @@ def context(db, thread):
                         value=json.loads(raw[0])
                         if isinstance(value,dict) and value.get('version')==2:previous=value
                     except (TypeError,ValueError):pass
+                delta=_metadata_delta(metadata,current,previous)
                 receipt=(thread,json.dumps(current,ensure_ascii=False,sort_keys=True))
                 if raw and raw[0]==current['digest']:
                     # Existing full receipt establishes delivery; upgrade its format only.
@@ -218,10 +236,10 @@ def context(db, thread):
                 removed=[key for key in known if key not in current['resources']]
                 if previous and not changed and not removed and previous.get('metadata')==current['metadata']:
                     return '',receipt
-                content=dict(metadata,resource_update_mode='delta' if previous else 'snapshot',
+                content=dict(delta,resource_update_mode='delta' if previous else 'snapshot',
                              resources=changed,removed_resource_ids=removed)
                 text='\n\n[AI OFFICE 부서관리 자료 갱신]\n현재 요청과 상위 규칙이 우선이며 새 실행·발신 권한이 아닙니다. '
-                text+='delta는 아래 ID의 변경 자료만 덮어쓰고 기존 자료는 유지하세요. removed_resource_ids만 적용 해제하세요. '
+                text+='delta는 표시한 항목만 갱신하고 collaboration은 하위 항목별로, resources는 ID별로 반영하세요. removed_resource_ids와 removed_metadata_keys에 명시한 항목만 해제하세요. '
                 text+='이미 읽은 동일 문서를 다시 조회하지 말고 필요하거나 변경된 부분만 확인하세요.\n'
                 text+=json.dumps(content,ensure_ascii=False)
                 if len(text)>24000:raise ValueError('이 요원에 적용되는 자료가 너무 길어요. 초안으로 돌리거나 원본 링크로 줄여주세요.')

@@ -85,6 +85,7 @@ def sync(db,data):
         raw=c.execute('SELECT data FROM desktop_chat_mirror_state WHERE thread_id=?',(config['thread_id'],)).fetchone()
         if not raw:return
         state=json.loads(raw[0]);ignored=set(state['ignored']);changed=False
+        was_armed=state['armed']
         turns=list(reversed(data.get('turns',[])))
         for turn in turns:
             tid=turn['id']
@@ -119,9 +120,11 @@ def sync(db,data):
                     work_jobs.tag(c,mid,'office')
                 c.execute('INSERT OR REPLACE INTO desktop_chat_mirror_items VALUES (?,?,?)',(source,mid,digest))
                 state['revision']+=1;changed=True
-        c.execute('UPDATE desktop_chat_mirror_state SET data=? WHERE thread_id=?',(json.dumps(state),config['thread_id']))
+        if changed or state['armed']!=was_armed:
+            c.execute('UPDATE desktop_chat_mirror_state SET data=? WHERE thread_id=?',(json.dumps(state),config['thread_id']))
         _status.update(revision=state['revision'],enabled=True,available=True)
         if changed:_status['updated_at']=time.time()
+        return _status['activity']['phase']
 
 
 def touch(db,user_message_id=None):
@@ -170,8 +173,9 @@ def _run(db):
         try:
             with bridge.connection(reuse=True) as client:
                 while not _stop.is_set() and not bridge._serial.locked():
-                    sync(db,client.read(3))
-                    _stop.wait(.5)
+                    phase=sync(db,client.read(3))
+                    # Keep active conversations responsive and reduce idle reads.
+                    _stop.wait(1.5 if phase=='idle' else .5)
         except Exception:
             with _lock:_status.update(available=False)
             _stop.wait(3)

@@ -47,6 +47,7 @@ class Control:
 def capture(db,request_id):
     with sqlite3.connect(str(db),timeout=5) as c:
         c.execute('CREATE TABLE IF NOT EXISTS assistant_inputs (id TEXT PRIMARY KEY,request_id TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,state TEXT NOT NULL,created TEXT NOT NULL)')
+        c.execute('CREATE INDEX IF NOT EXISTS assistant_input_request_state ON assistant_inputs(request_id,kind,state)')
     control=Control(db,request_id)
     with _guard:_active[request_id]=control
     token=_current.set(control)

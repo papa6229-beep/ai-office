@@ -73,7 +73,8 @@ def connect():
     process = None
     try:
         with _startup_lock(deadline):
-            if read('get-state') != 'device' and not any(_port_open(port) for port in PORTS):
+            connected = read('get-state') == 'device'
+            if not connected and not any(_port_open(port) for port in PORTS):
                 with (ROOT / 'office-emulator.log').open('ab') as log:
                     process = subprocess.Popen(
                         [str(emulator), '-avd', AVD, '-port', str(PORTS[0]), '-no-window',
@@ -81,12 +82,16 @@ def connect():
                         env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                         creationflags=NO_WINDOW)
             while time.monotonic() < deadline:
-                if read('get-state') == 'device':
-                    identity = read('shell', 'getprop', 'ro.boot.qemu.avd_name')
+                if connected or read('get-state') == 'device':
+                    connected = False
+                    # Prefix each value so an empty property cannot shift fields.
+                    probe = read('shell', 'echo "avd=$(getprop ro.boot.qemu.avd_name)"; '
+                                 'echo "boot=$(getprop sys.boot_completed)"; pm path ' + PACKAGE).splitlines()
+                    identity = probe[0][4:] if probe and probe[0].startswith('avd=') else ''
                     if identity and identity != AVD:
                         raise ValueError('네이트온 전용 기기와 다른 Android가 연결돼 있어요.')
-                    if identity == AVD and read('shell', 'getprop', 'sys.boot_completed') == '1':
-                        if not read('shell', 'pm', 'path', PACKAGE).startswith('package:'):
+                    if identity == AVD and probe[1:2] == ['boot=1']:
+                        if not any(line.startswith('package:') for line in probe[2:]):
                             raise ValueError('가상기기에 설치된 네이트온 앱을 확인하지 못했어요.')
                         return {'state': 'ready', 'serial': SERIAL, 'started': process is not None,
                                 'elapsed_ms': round((time.monotonic() - started_at) * 1000),

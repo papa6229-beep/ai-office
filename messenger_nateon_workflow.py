@@ -113,31 +113,31 @@ def intake(db,rid):
                         continue
                     if item['name'] not in _card_names(tree):_,tree=_select(guest,plan['room'],item['name'])
                     item['preserve_existing']=ident;save()
-                    remote=_stored(guest,item['name']) if item.get('download_requested') else None
-                    destination=target/item['name']
-                    if remote and destination.is_file():
-                        actual=_shell(guest,'sha256sum '+shlex.quote(remote),timeout=180).split()[0]
-                        if sender._file_digest(destination)!=actual:
-                            if not item.get('host_backup_actions'):
-                                root,_=brand_status._config();archive=root/'이전 수신자료'/plan['day']/target.name
-                                actions=[];made={}
-                                def parent(folder):
-                                    if folder in made:return dict(parent_action=made[folder])
-                                    if folder.is_dir():return dict(parent=ops.observe(folder))
-                                    base=parent(folder.parent);key='archive-'+str(len(made))
-                                    actions.append(dict(op='mkdir',id=key,name=ops._name(folder.name),**base));made[folder]=key
-                                    return dict(parent_action=key)
-                                base=parent(archive)
-                                actions.append(dict(op='move',source=ops.observe(destination),**base))
-                                item['host_backup_actions']=actions;save()
-                            result=office_fastlane.run_files(db,item['host_backup_actions'],'기존 예정파일 내용 보존',batch._item_id(ident,'intake-previous',str(index)),root_request_id=rid)
-                            item['host_backup_job']=result;save()
-                            if result['state']!='completed':raise ValueError('기존 예정파일 보관을 확인하지 못했어요.')
-                            job=ops.load(db,result['job_id'])
-                            item['host_backup_path']=next(a['destination'] for a in job['actions'] if a['op']=='move');save()
-                    result=_receive(guest,item,target,save,authorize,tree)
+                    def preserve(destination,observed):
+                        authorize()
+                        if destination!=target/item['name'] or ops.live(observed)!=destination:
+                            raise ValueError('기존 예정파일 위치가 달라졌어요.')
+                        if not item.get('host_backup_actions'):
+                            root,_=brand_status._config();archive=root/'이전 수신자료'/plan['day']/target.name
+                            actions=[];made={}
+                            def parent(folder):
+                                if folder in made:return dict(parent_action=made[folder])
+                                if folder.is_dir():return dict(parent=ops.observe(folder))
+                                base=parent(folder.parent);key='archive-'+str(len(made))
+                                actions.append(dict(op='mkdir',id=key,name=ops._name(folder.name),**base));made[folder]=key
+                                return dict(parent_action=key)
+                            base=parent(archive)
+                            actions.append(dict(op='move',source=observed,**base))
+                            item['host_backup_actions']=actions;save()
+                        result=office_fastlane.run_files(db,item['host_backup_actions'],'기존 예정파일 내용 보존',batch._item_id(ident,'intake-previous',str(index)),root_request_id=rid)
+                        item['host_backup_job']=result;save()
+                        if result['state']!='completed':raise ValueError('기존 예정파일 보관을 확인하지 못했어요.')
+                        job=ops.load(db,result['job_id'])
+                        item['host_backup_path']=next(a['destination'] for a in job['actions'] if a['op']=='move');save()
+                    result=_receive(guest,item,target,save,authorize,tree,preserve=preserve)
                     if not result:plan['state']='receive_pending';save();return plan
-                    item['received']=result;save();tree=guest.tree()
+                    item['received']=result;save()
+                    if index+1<len(plan['items']):tree=guest.tree()
                 plan['state']='completed';plan.pop('error',None);save();return plan
         except task_control.Stopped:plan['state']='stopped';save();raise
         except Exception as error:
@@ -281,38 +281,61 @@ def _download(guest, name, tree, save, authorize, item):
     return None
 
 
-def _receive(guest, item, incoming, save, authorize, tree):
+def _receive(guest, item, incoming, save, authorize, tree, *, preserve=None):
     name = item['name']
     remote = _download(guest, name, tree, save, authorize, item)
     deadline = time.monotonic() + 15
-    while not remote and time.monotonic() < deadline:
+    next_screen = time.monotonic() + 1
+    delay = .25
+    while not remote:
         authorize()
         remote = _stored(guest, name)
         if remote:
             break
-        state = guest.tree()
-        if any('다운로드 실패' == n.get('text') for n in state.iter('node')):
-            item['receive_state'] = 'failed'
-            save()
-            raise ValueError('네이트온 앱에서 다운로드 실패를 확인했어요. 같은 파일을 반복 요청하지 않습니다.')
-        time.sleep(.25)
+        now = time.monotonic()
+        if now >= next_screen or now >= deadline:
+            state = guest.tree()
+            if any('다운로드 실패' == n.get('text') for n in state.iter('node')):
+                item['receive_state'] = 'failed'
+                save()
+                raise ValueError('네이트온 앱에서 다운로드 실패를 확인했어요. 같은 파일을 반복 요청하지 않습니다.')
+            next_screen = time.monotonic() + 3
+            if time.monotonic() >= deadline:
+                authorize()
+                remote = _stored(guest, name)
+                break
+            continue
+        time.sleep(min(delay, deadline-now))
+        delay = min(.75, delay*1.5)
     if not remote:
         item['receive_state'] = 'pending'
         save()
         return None
+    authorize()
     digest = _shell(guest, 'sha256sum ' + shlex.quote(remote), timeout=180).split()[0]
+    if not re.fullmatch('[0-9a-f]{64}',digest):raise ValueError('수신 원본 해시를 확인하지 못했어요.')
     destination = Path(incoming) / name
-    if destination.exists() and sender._file_digest(destination) != digest:
+    existing = destination.exists()
+    if existing and preserve:
+        import file_operations as ops
+        observed=ops.observe(destination)
+    if existing and sender._file_digest(destination) == digest:
+        return dict(path=str(destination), sha256=digest, name=name, received=time.time())
+    if existing and not (preserve and destination.is_file()):
         raise ValueError('수신 폴더에 같은 이름의 다른 파일이 있어 덮어쓰지 않았어요.')
-    if not destination.exists():
-        temporary = destination.parent / ('.nateon-' + uuid.uuid4().hex + '.part')
+    authorize()
+    temporary = destination.parent / ('.nateon-' + uuid.uuid4().hex + '.part')
+    import os
+    try:
         guest.call('pull', remote, str(temporary), timeout=180)
         if sender._file_digest(temporary) != digest:
             raise ValueError('수신 파일의 내용이 원본과 달라요.')
-        # Hard-link publication cannot clobber a concurrently created destination.
-        import os
+        # Only archive after verification. Never overwrite a concurrent arrival.
+        if existing:preserve(destination,observed)
+        authorize()
         os.link(temporary, destination)
-        temporary.unlink()
+    finally:
+        temporary.unlink(missing_ok=True)
     return dict(path=str(destination), sha256=digest, name=name, received=time.time())
 
 

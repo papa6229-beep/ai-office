@@ -19,6 +19,8 @@ def _db(path):
                 thread_id TEXT,host TEXT,title TEXT NOT NULL,provider TEXT,
                 state TEXT NOT NULL,started REAL NOT NULL,updated REAL NOT NULL,
                 ended REAL,UNIQUE(source,external_id))''')
+            c.execute("CREATE INDEX IF NOT EXISTS activity_state_recent ON work_activity(CASE WHEN state='running' THEN 0 ELSE 1 END,updated DESC)")
+            c.execute("CREATE INDEX IF NOT EXISTS activity_native_running ON work_activity(thread_id) WHERE source='native' AND state='running'")
             yield c
     finally:c.close()
 
@@ -54,13 +56,17 @@ def observe(path,data,host='local'):
     if not thread_id or thread.get('kind','codex')!='codex':return
     turns=data.get('turns') or []
     latest=max(turns,key=lambda t:t.get('startedAt') or 0,default={})
+    if not turns:return
     with _db(path) as c:
+        prefix=host+'|'+thread_id+'|'
+        running={row['external_id']:row['updated'] for row in c.execute(
+            "SELECT external_id,updated FROM work_activity WHERE source='native' AND thread_id=? AND state='running'",(thread_id,))}
         for turn in turns:
-            key=host+'|'+thread_id+'|'+str(turn.get('id',''))
+            key=prefix+str(turn.get('id',''))
             status=turn.get('status')
-            if turn is latest and status=='inProgress' and any(i.get('type') in TOOLS for i in turn.get('items',[])):
+            if turn is latest and status=='inProgress' and time.time()-running.get(key,0)>5 and any(i.get('type') in TOOLS for i in turn.get('items',[])):
                 _begin(c,'native',key,thread.get('title') or '연결된 작업', 'codex',thread_id,host)
-            if status in TERMINAL:
+            if status in TERMINAL and key in running:
                 c.execute("UPDATE work_activity SET state=?,updated=?,ended=? WHERE source='native' AND external_id=? AND state='running'",
                           (TERMINAL[status],time.time(),time.time(),key))
 

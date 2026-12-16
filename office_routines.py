@@ -13,8 +13,16 @@ import messenger_work_admin
 import messenger_work_scope
 import brand_admin_sync
 import hanbiro_guest_send
+import nateon_guest
+import messenger_attachments
+import file_history
+import received_files
+import department_manager
+import skill_runtime
+import work_activity
+import work_jobs
 
-RUNTIME_REVISION='2026-12-15-planned-intake-v15'
+RUNTIME_REVISION='2026-12-16-local-lookups-v16'
 
 CATALOG=[
     {'id':'messenger_nateon_intake','example':'네이트 단톡방에 작업예정파일들이 도착했어. 다운받아서 예정파일 폴더에 정리해놔.','description':'오늘 단체방 예정 엑셀·이미지를 브랜드/날짜별 예정폴더로 직접 수신'},
@@ -48,6 +56,18 @@ CATALOG=[
 
 def match(message):
     text=message.strip().rstrip('.!~').strip()
+    # Exact standalone requests only. Never infer approval or continue a prior task.
+    simple=re.sub(r'\s+','',text).rstrip('?？')
+    if simple in {'에이메스','에이메스야'}:
+        return {'id':'small_talk','args':{'reply':'네, 대표님. 말씀하세요.'}}
+    if simple in {'고마워요','고맙습니다','감사해요','수고했어','수고하셨습니다'}:
+        return {'id':'small_talk','args':{'reply':'네, 대표님. 언제든 말씀하세요.'}}
+    if simple in {'오늘업무목록','오늘의업무목록','오늘업무목록조회','오늘업무목록보여줘요'}:
+        return {'id':'work_list','args':{'today':True}}
+    if simple in {'미확인알림','미확인알림목록','미확인알림조회','안읽은알림','안읽은알림보여줘'}:
+        return {'id':'notifications','args':{'unread':True}}
+    if simple in {'파일정리작업목록','파일정리목록','파일정리목록보여줘'}:
+        return {'id':'file_jobs','args':{}}
     hold=re.fullmatch(r'(?:브랜드\s*(?:현황판|작업현황)\s*[:：]?\s*)?([\w가-힣 -]{1,40}?)\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(?:작업\s*)?(?:대기(?:·보류)?|보류)\s*[:：]\s*([\s\S]{1,1000})',text)
     if hold:
         return {'id':'brand_work_hold','args':{'brand':hold[1].strip(),'arrival_date':hold[2] or '', 'reason':hold[3].strip()}}
@@ -101,7 +121,6 @@ def match(message):
     import work_log
     log=work_log.match_command(text)
     if log:return log
-    import file_history
     history=file_history.match_command(text)
     if history:return {'id':'file_history_latest','args':history}
     if re.fullmatch(r'(?:에이메스[야,~! ]*\s*)?(?:안녕(?:하세요)?|좋은\s*아침)\??',text):

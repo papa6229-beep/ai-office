@@ -24,6 +24,7 @@ def _db(path):
     c.execute('CREATE TABLE IF NOT EXISTS messenger_downloads '
               '(id TEXT PRIMARY KEY,ref TEXT NOT NULL,source TEXT NOT NULL,state TEXT NOT NULL,'
               'data TEXT NOT NULL,updated REAL NOT NULL)')
+    c.execute('CREATE INDEX IF NOT EXISTS messenger_download_ref_updated ON messenger_downloads(ref,updated DESC)')
     c.commit()
     return c
 
@@ -91,13 +92,12 @@ def status(db, ident):
         raise ValueError('다운로드 작업을 다시 선택해 주세요.')
     with closing(_db(db)) as c:
         row = c.execute('SELECT * FROM messenger_downloads WHERE id=?', (ident,)).fetchone()
-    if not row:
-        raise ValueError('다운로드 작업을 찾을 수 없어요.')
-    data = json.loads(row['data'])
-    state = row['state']
+        if not row:
+            raise ValueError('다운로드 작업을 찾을 수 없어요.')
+        data = json.loads(row['data'])
+        state = row['state']
+        current = _completed_path(c, data) if state == 'downloaded' else None
     if state == 'downloaded':
-        with closing(_db(db)) as c:
-            current = _completed_path(c, data)
         if current:
             data['download_path'] = data.get('path')
             data['path'] = str(current)
@@ -178,11 +178,10 @@ def download(db, ref):
         if not destination.is_dir():
             raise ValueError('실제 수신 폴더를 확인해 주세요.')
         for old in c.execute('SELECT * FROM messenger_downloads WHERE ref=? ORDER BY updated DESC', (ref,)):
-            data = json.loads(old['data'])
             if old['state'] in {'queued', 'downloading'} and old['id'] in ACTIVE:
                 return dict(id=old['id'], state=old['state'], reused=True)
             if old['state'] == 'downloaded':
-                path = _completed_path(c, data)
+                path = _completed_path(c, json.loads(old['data']))
                 if path:
                     return dict(id=old['id'], state='downloaded', reused=True, path=str(path))
         ident = uuid.uuid4().hex

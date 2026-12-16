@@ -209,22 +209,21 @@ def snapshot(path):
             items.append({'id':row['id'],'channel':row['channel'] or 'office','provider':row['provider'],
                 'title':document_reader._redact(str(row['title'] or '후속 업무'))[:100],
                 'status':status,'answer':str(info[1] or '')[:6000],'execution':info[2]})
+        # Read only the two identifiers needed to match a live native job.
+        relays={}
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name='desktop_chat_requests'").fetchone():
+            ids=[item['id'] for item in items]
+            if ids:
+                relays={r['id']:r for r in c.execute(
+                    "SELECT id,json_extract(data,'$.thread_id') thread_id,json_extract(data,'$.turn_id') turn_id "
+                    "FROM desktop_chat_requests WHERE id IN ("+','.join('?' for _ in ids)+')',ids)}
     import work_activity
     activity=work_activity.snapshot(path)
     actual={r['request_id']:r for r in activity if r['request_id']}
     native={(r['host'],r['thread_id'],r['turn_id']):r for r in activity if r['control']=='native'}
     # Only explicitly submitted Office requests belong in this list/count.
-    # A desktop execution can prove that request started, but is never a second
-    # job or a reason to include unrelated project/development conversations.
-    with db(path) as c:
-        relays={}
-        if c.execute("SELECT 1 FROM sqlite_master WHERE name='desktop_chat_requests'").fetchone():
-            ids=[item['id'] for item in items]
-            if ids:
-                relays={r[0]:json.loads(r[1]) for r in c.execute(
-                    'SELECT id,data FROM desktop_chat_requests WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
     for item in items:
-        relay=relays.get(item['id'],{})
+        relay=dict(relays.get(item['id'],{}))
         observed=native.get(('local',relay.get('thread_id'),relay.get('turn_id')), {})
         item['counts_as_work']=item['status']=='running' and bool(
             actual.get(item['id'],{}).get('counts_as_work') or observed.get('counts_as_work'))

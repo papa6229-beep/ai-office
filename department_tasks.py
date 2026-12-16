@@ -84,14 +84,17 @@ def _repair_completion(row,result):
 def _db(db):
     c=sqlite3.connect(str(db),timeout=10)
     c.execute('CREATE TABLE IF NOT EXISTS office_department_tasks (id TEXT PRIMARY KEY,data TEXT NOT NULL,updated REAL NOT NULL)')
+    c.execute("CREATE INDEX IF NOT EXISTS office_department_thread_sent ON office_department_tasks(json_extract(data,'$.thread_id'),CAST(json_extract(data,'$.sent_at') AS REAL))")
     c.commit();return c
 
 
-def _rows(c,pending=False):
+def _rows(c,pending=False,*,due=None):
     sql="SELECT data FROM office_department_tasks"
     sql+=" WHERE json_extract(data,'$.report_state') NOT IN ('reported','failed','notified')" if pending else ''
+    if pending and due is not None:
+        sql+=" AND coalesce(json_extract(data,'$.next_poll'),0)<=?"
     sql+=' ORDER BY updated DESC'+('' if pending else ' LIMIT 200')
-    return [json.loads(r[0]) for r in c.execute(sql)]
+    return [json.loads(r[0]) for r in c.execute(sql,(due,) if pending and due is not None else ())]
 
 
 def _put(c,row):
@@ -110,7 +113,16 @@ def _change(db,ident,**fields):
         c.execute('BEGIN IMMEDIATE')
         raw=c.execute('SELECT data FROM office_department_tasks WHERE id=?',(ident,)).fetchone()
         if not raw:return None
-        row=json.loads(raw[0]);row.update(fields);_put(c,row);return row
+        row=json.loads(raw[0])
+        if fields.keys()=={'next_poll'}:
+            # Scheduling is not a business event. Preserve timestamps and row order.
+            if row.get('next_poll')!=fields['next_poll']:
+                row.update(fields)
+                c.execute('UPDATE office_department_tasks SET data=? WHERE id=?',(json.dumps(row,ensure_ascii=False),ident))
+            return row
+        if 'execution_observation' in fields and all(k in row and row[k]==v for k,v in fields.items()):
+            return row
+        row.update(fields);_put(c,row);return row
 
 
 def _task(c, ident):
@@ -375,10 +387,18 @@ def _dispatch(db,row):
     except (OSError,ValueError,sqlite3.Error):pass
 
 
-def _watch(db,row):
-    data=_read(row['thread_id'])
+def _watch(db,row,observations=None):
     import department_work
-    department_work.observe_data(db,data)
+    # A poll pass may have several assignments in the same conversation.
+    # Only observations share a snapshot. Dispatch and report always read live.
+    thread=row['thread_id']
+    cached=observations.get(thread) if observations is not None else None
+    if cached and time.monotonic()-cached[0]<1:
+        data=cached[1]
+    else:
+        data=_read(thread)
+        department_work.observe_data(db,data)
+        if observations is not None:observations[thread]=(time.monotonic(),data)
     with closing(_db(db)) as c:
         saved=c.execute('SELECT data FROM office_department_tasks WHERE id=?',(row['id'],)).fetchone()
     if saved:row=json.loads(saved[0])
@@ -516,7 +536,8 @@ def _run(db):
         try:
             import department_work
             department_work.discover(db)
-            with closing(_db(db)) as c:rows=list(reversed(_rows(c,True)))
+            observations={}
+            with closing(_db(db)) as c:rows=list(reversed(_rows(c,True,due=time.time())))
             for row in rows:
                 if _stop.is_set():break
                 if row.get('next_poll',0)>time.time():continue
@@ -529,8 +550,9 @@ def _run(db):
                     import office_reload
                     with office_reload.action(readonly=row['state'] in OPEN and row['state']!='queued') as admitted:
                         if not admitted:continue
+                        if row['state'] not in {'waiting','working'}:observations.clear()
                         if row['state']=='queued':_dispatch(db,row)
-                        elif row['state'] in OPEN:_watch(db,row)
+                        elif row['state'] in OPEN:_watch(db,row,observations if row['state'] in {'waiting','working'} else None)
                         elif row['state'] in TERMINAL:_report(db,row)
                     _change(db,row['id'],next_poll=time.time()+10)
                 except Exception as error:

@@ -13,8 +13,8 @@ _lock=threading.RLock()
 _cache={}
 
 
-def _header(path):
-    if path.stat().st_size>MAX_SOURCE:raise ValueError('스킬 원문이 너무 큽니다.')
+def _header(path,info):
+    if info.st_size>MAX_SOURCE:raise ValueError('스킬 원문이 너무 큽니다.')
     text=path.read_text(encoding='utf-8-sig')
     front=text.split('---',2)[1] if text.startswith('---') else ''
     name=re.search(r'(?m)^name:\s*(.+)$',front)
@@ -57,13 +57,13 @@ def catalog(workspace=None,refresh=False):
                 if key in seen:continue
                 seen.add(key)
                 try:
-                    name,description=_header(path)
+                    info=path.stat()
+                    name,description=_header(path,info)
                     provider,version,legacy=_source(base,path,scope)
                     slug=re.sub(r'[^a-z0-9._-]+','-',name.casefold()).strip('-')
                     if not slug:continue
                     ident=provider+':'+slug
                     versions=tuple(int(n) for n in re.findall(r'\d+',version))
-                    info=path.stat()
                     row={'id':ident,'name':name,'description':description,'provider':provider,
                          'version':version,'path':str(path),'directory':str(path.parent),
                          'legacy':legacy,'source_available':True,
@@ -141,11 +141,13 @@ def read(ident,resource='',offset=0,workspace=None):
     if type(offset) is not int or not 0<=offset<=MAX_SOURCE:raise ValueError('원문 위치를 확인하세요.')
     row=resolve(ident,workspace);path=resource_path(row,resource)
     if path.stat().st_size>MAX_SOURCE:raise ValueError('원문은 512KiB 이하만 읽을 수 있습니다.')
-    try:text=path.read_text(encoding='utf-8-sig')
+    try:
+        raw=path.read_bytes()
+        text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
     except UnicodeError:raise ValueError('바이너리 자료는 반환된 원본 위치에서 해당 이미지/문서 도구로 확인하세요.') from None
     chunk=text[offset:offset+24000]
     return {'state':'instruction_ready','skill':{k:v for k,v in row.items() if k!='description'},
-            'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'text':chunk,
+            'path':str(path),'sha256':hashlib.sha256(raw).hexdigest(),'text':chunk,
             'next_offset':offset+len(chunk) if offset+len(chunk)<len(text) else None,
             'relative_base':row['directory'],'completed':False,
             'execution':'이 원문을 현재 선택 모델이 업무에 적용합니다. scripts/ 도구는 공통 run으로 실제 실행하며 공식 연결 도구는 현재 대화의 도구를 사용하세요.'}

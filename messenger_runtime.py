@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
+import stat
 import time
 
 _current=ContextVar('messenger_operation',default=None)
@@ -53,8 +54,13 @@ def _stamp(profile):
         paths.extend(folder.iterdir())
     blobs=profile/'IndexedDB/file__0.indexeddb.blob'
     if blobs.exists():paths.extend(blobs.rglob('*'))
-    return tuple(sorted((str(p),p.stat().st_size,p.stat().st_mtime_ns,p.stat().st_ctime_ns)
-                        for p in paths if p.is_file()))
+    stamp=[]
+    for p in paths:
+        try:info=p.stat()
+        except FileNotFoundError:continue
+        if stat.S_ISREG(info.st_mode):
+            stamp.append((str(p),info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns))
+    return tuple(sorted(stamp))
 
 def invalidate():
     s=_current.get()

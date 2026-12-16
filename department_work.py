@@ -311,8 +311,8 @@ def capture_inbox(c,task):
 def inbox(db,limit=20):
     with closing(sqlite3.connect(Path(db).resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='office_department_inbox'").fetchone():return {'items':[],'pending':0}
-        rows=[json.loads(r[0]) for r in c.execute('SELECT data FROM office_department_inbox')]
-    pending=[r for r in rows if r['delivery']=='pending'];pending.sort(key=lambda r:r['observed_at'])
+        pending=[json.loads(r[0]) for r in c.execute(
+            "SELECT data FROM office_department_inbox WHERE json_extract(data,'$.delivery')='pending' ORDER BY json_extract(data,'$.observed_at'),id")]
     return {'items':pending[:limit],'pending':len(pending),'revision':REVISION}
 
 
@@ -357,14 +357,19 @@ def guidance(db,thread):
 def overview(db):
     with closing(sqlite3.connect(Path(db).resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='office_department_tasks'").fetchone():return {'teams':[],'active':[]}
-        rows=[json.loads(r[0]) for r in c.execute('SELECT data FROM office_department_tasks')]
+        # History can contain long reports. Decode only fields used by the overview.
+        rows=c.execute("""SELECT id,json_extract(data,'$.team_id'),json_extract(data,'$.team_name'),
+            json_extract(data,'$.state'),CASE WHEN json_extract(data,'$.state') IN
+            ('queued','dispatching','working','waiting','uncertain') THEN data END
+            FROM office_department_tasks ORDER BY json_extract(data,'$.created') DESC,id""").fetchall()
     teams={};active=[]
-    for row in rows:
-        counts=teams.setdefault(row['team_id'],{'team':row['team_name'],'states':{}})['states']
-        counts[row['state']]=counts.get(row['state'],0)+1
-        if row['state'] in {'queued','dispatching','working','waiting','uncertain'}:
+    for _,team_id,team_name,state,raw in rows:
+        counts=teams.setdefault(team_id,{'team':team_name,'states':{}})['states']
+        counts[state]=counts.get(state,0)+1
+        if raw:
+            row=json.loads(raw)
             active.append(dict({k:row.get(k) for k in ('id','title','team_name','agent_name','state','project_id','direct_stopped')},origin=row.get('origin','assigned')))
-    return {'teams':list(teams.values()),'active':active[:20],'truncated':len(active)>20}
+    return {'teams':[teams[k] for k in sorted(teams)],'active':active[:20],'truncated':len(active)>20}
 
 
 def pending_question_owner(db,thread,origin,answers,input_id):

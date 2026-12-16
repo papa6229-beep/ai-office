@@ -15,7 +15,7 @@ import uuid
 import skill_catalog
 
 ROOT=Path(__file__).resolve().parent
-REVISION='2026-10-28-shared-skills-v1'
+REVISION='2026-12-16-on-demand-skills-v2'
 MAX_OUTPUT=2*1024*1024
 
 
@@ -43,10 +43,10 @@ def _helpers(row):
     return sorted(found)
 
 
-def _kind(row):
+def _kind(row,helpers=None):
     name=row['name'].casefold()
     if name in {'firecrawl','firecrawl-search','firecrawl-scrape','ego-browser','watch'}:return 'cli'
-    if _helpers(row):return 'instruction_and_scripts'
+    if (helpers if helpers is not None else _helpers(row)):return 'instruction_and_scripts'
     if row['provider'] in {'google-drive','notion','pages','sites','work-pets','plugin-management','imagegen'} or name in {'imagegen','computer-use','excel-live-control'}:return 'native_tools'
     return 'instruction'
 
@@ -54,16 +54,15 @@ def _kind(row):
 def listing(query='',limit=30,workspace=None):
     result=skill_catalog.listing(query,limit,workspace)
     for item in result['items']:
-        row=skill_catalog.resolve(item['id'],workspace)
-        item['execution_kind']=_kind(row)
+        item['execution_kind']=_kind(dict(item,directory=str(Path(item['path']).parent)))
     result['runtime_revision']=REVISION
     return result
 
 
 def read(ident,resource='',offset=0,workspace=None):
     result=skill_catalog.read(ident,resource,offset,workspace)
-    row=skill_catalog.resolve(ident,workspace)
-    result.update(runtime_revision=REVISION,execution_kind=_kind(row),helpers=_helpers(row))
+    row=result['skill'];helpers=_helpers(row)
+    result.update(runtime_revision=REVISION,execution_kind=_kind(row,helpers),helpers=helpers)
     return result
 
 
@@ -76,8 +75,9 @@ def status(ident=None,workspace=None):
             'node_esm':'ESM builders use the selected skill’s documented local node_modules link; NODE_PATH alone is not an ESM module resolver.'}
     if ident:
         row=skill_catalog.resolve(ident,workspace)
+        helpers=_helpers(row)
         result.update(skill={k:row[k] for k in ('id','name','path','version','legacy')},
-                      execution_kind=_kind(row),helpers=_helpers(row),
+                      execution_kind=_kind(row,helpers),helpers=helpers,
                       next_action='Read the source, then execute its helper/CLI or the current conversation’s official tools. Instruction-ready is not business completion.')
     else:
         data=skill_catalog.catalog(workspace)
@@ -86,9 +86,10 @@ def status(ident=None,workspace=None):
 
 
 def guidance():
-    paths=_paths();catalog=skill_catalog.catalog()
-    return {'revision':REVISION,'catalog_revision':catalog['revision'][:16],
-            'python':str(paths['python']),'entry':str(ROOT/'skill_runtime.py'),'launcher':str(paths['launcher']),
+    # Resolve the live catalog on list/read/status/run, never for unrelated messages.
+    python=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
+    return {'revision':REVISION,'catalog_lookup':'on_demand',
+            'python':str(python),'entry':str(ROOT/'skill_runtime.py'),'launcher':str(ROOT/'tools/office-skill.cmd'),
             'commands':['list --query 업무내용','read 제공자:스킬명','status 제공자:스킬명','run 제공자:스킬명 -- 도구인수','run 제공자:스킬명 --script scripts/도우미.py -- 인수'],
             'selection':'현재 맡은 업무에 필요한 스킬을 능동적으로 검색·읽고 적용하세요. 전체 원문을 한꺼번에 읽거나 별도 AI/팀을 기본으로 만들지 마세요.',
             'execution':'지침형은 현재 선택 모델이 수행합니다. CLI/스크립트는 공통 run, 연결 도구형은 현재 대화의 공식 도구를 사용합니다. PATH나 전용 스킬 도구가 없다는 이유로 중단하지 말고 위 Python+entry를 직접 호출하세요.',
