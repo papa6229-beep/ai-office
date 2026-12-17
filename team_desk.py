@@ -404,6 +404,8 @@ def edit(c,data):
                 raise ValueError('결과 링크는 HTTP 또는 HTTPS만 가능합니다.')
         payload=dict(text=text,link=link,author=clean(data.get('author',''),80))
         if data.get('file'):
+            if item.get('priority')=='보고관리' and (op!='report' or payload['author']!='전달 최종본'):
+                raise ValueError('전달한 최종본만 등록하세요.')
             name=clean(data['file']['name'],240)
             if not name or Path(name).name!=name or re.search(r'[\r\n\\/:]',name):
                 raise ValueError('파일명을 확인하세요.')

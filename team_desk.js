@@ -333,13 +333,13 @@ async function result(id){
  <footer class="full"><small>팀원에게 자동 발송되지 않습니다.</small>${btn('detail','업무 보기',id)}<button class="primary">기록 저장</button></footer></form>
  <div>${t.history.filter(h=>h.text||h.link||h.fileId).map(eventHtml).join('')}</div>`)
 }
-const docStates={'미배정':'요청 확인','진행 중':'작성·보완','검토 중':'작성본 등록','보고 대기':'제출 기록','완료':'종결','보류':'지난 기록'};
+const docStates={'미배정':'요청 확인','진행 중':'작성·보완','검토 중':'최종본 등록','보고 대기':'제출 기록','완료':'종결','보류':'지난 기록'};
 let docKey='',docFilter='진행',docTerm='',docItem,docSeq=0;
 const docPast=t=>['완료','보류'].includes(t.state);
-const docFiles=t=>t.history.filter(h=>h.fileId);
+const docFiles=t=>t.history.filter(h=>h.fileId&&h.author==='전달 최종본').slice(0,1);
 const docDate=s=>esc((s||'').slice(0,10).replaceAll('-','.'));
 function reportDesk(){
- view.innerHTML=title('보고서 관리','요청부터 보완, 제출까지 주제별로 모아 봅니다.',btn('docNew','＋ 보고 요청 추가','','primary'))+
+ view.innerHTML=title('보고서 관리','요청과 보완사항, 실제 전달한 최종본을 주제별로 확인합니다.',btn('docNew','＋ 보고 요청 추가','','primary'))+
  `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div class="switch">${['진행','지난 기록','전체'].map(k=>btn('docFilter',k,k,k===docFilter?'on':'')).join('')}</div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
  docRows();
 }
@@ -350,7 +350,7 @@ function docRows(){
  const seq=++docSeq;
  docItem=null;
  if(!docKey){$('docBody').innerHTML=empty('보고서를 선택하거나 새 요청을 추가하세요.');return}
- $('docBody').innerHTML=empty('요청과 작성본을 불러오는 중입니다.');
+ $('docBody').innerHTML=empty('요청과 최종본을 불러오는 중입니다.');
  api('/item?id='+encodeURIComponent(docKey)).then(t=>{
   if(seq!==docSeq||section!==7||t.id!==docKey)return;
   docItem=t;docBody(t);
@@ -358,25 +358,17 @@ function docRows(){
 }
 function docBody(t){
  const info=t.raw.info||{},files=docFiles(t),requests=info.requests||[];
- const versions=files.map((h,i)=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>v${files.length-i}</strong><span><b>${esc(h.fileName)}</b><small>${docDate(h.at)}　${esc(h.text||'작성본')}${i===0?'　· 최신':''}</small></span><i>↓</i></a>`).join('');
- // Anchor each submission/feedback to the version that existed at that event.
- let version=0;
- const notes=[...t.history].reverse().filter(h=>{
-  if(h.fileId){version++;return false}
-  if(h.kind==='업무 등록')return false;
-  if(h.fields?.state==='보고 대기'&&version)h.fields={...h.fields,version};
-  if(h.kind==='보완 요청'&&version)h.author='v'+version+' 기준';
-  return true;
- }).reverse();
- const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.version&&'v'+h.fields.version,h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
+ const finalFile=files.map(h=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>최종</strong><span><b>${esc(h.fileName)}</b><small>등록일 ${docDate(h.at)}　${esc(h.text)}</small></span><i>↓</i></a>`).join('');
+ const notes=t.history.filter(h=>!h.fileId&&h.kind!=='업무 등록');
+ const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
  const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
  $('docBody').innerHTML=box(t.title,`<div class="docMeta">${tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):'확정 기한 없음'}</small></div>
  <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
  ${extra?`<div class="docFeedback"><strong>최근 보완 요청</strong><p class="block">${esc(extra.text)}</p></div>`:''}
  ${info.points?.length?`<ul class="docPoints">${info.points.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:''}
  ${requests.length?`<details class="docSources"><summary>요청 원문과 후속 대화 · ${requests.length}건</summary>${requests.map(r=>`<article><small>${esc(r.label)}　${esc(r.when)}</small><p class="block">${esc(r.body)}</p></article>`).join('')}</details>`:''}
- <div class="docActs">${btn('docFile','＋ 작성본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','진행 상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
- box('작성본 · '+files.length+'개',(versions||'<p class="dim">오피스 채팅에 보고서를 올리거나 여기서 파일을 등록하세요.</p>')+'<p class="dim docHint">작성본 등록과 실제 제출은 별도로 기록됩니다.</p>')+
+ <div class="docActs">${btn('docFile',files.length?'최종본 교체':'＋ 최종본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','진행 상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
+ box('전달한 최종본',finalFile||'<p class="dim">전달한 파일이 확인되면 최종본 한 개만 등록합니다.</p>')+
  (timeline?box('진행 이력',timeline):'');
 }
 function docAction(op,id){
@@ -385,11 +377,11 @@ function docAction(op,id){
  const t=docItem;
  if(op==='docNew')return popup('보고 요청 추가',`<form class="stack" id="docCreate"><label>보고서 제목${input('title','','','text','required maxlength="240"')}</label><label>요청 내용<textarea required name="instruction" maxlength="8000"></textarea></label><label>확정 기한 (선택)${input('due','','','date')}</label><button class="primary">추가</button></form>`);
  if(!t||t.id!==docKey)return;
- if(op==='docAsk')return chat('팀 업무실 보고서 관리 '+t.id+' 「'+t.title+'」의 요청을 확인하고 '+(docFiles(t).length?'최신 작성본과 대조해서 이미 답한 내용과 추가로 필요한 내용만 정리해 줘.':'제출할 항목과 먼저 확보해야 하는 자료를 정리해 줘.'));
+ if(op==='docAsk')return chat('팀 업무실 보고서 관리 '+t.id+' 「'+t.title+'」의 요청을 확인하고 '+(docFiles(t).length?'전달한 최종본과 대조해서 이미 답한 내용과 추가로 필요한 내용만 정리해 줘.':'제출할 항목과 먼저 확보해야 하는 자료를 정리해 줘.'));
  let body='';
- if(op==='docFile')body='<label>작성본 파일 (최대 25MB)<input type="file" name="file" required></label><label>수정한 내용<textarea name="text" placeholder="이번 버전의 변경사항"></textarea></label>';
+ if(op==='docFile')body='<label>실제 전달한 최종본 (최대 25MB)<input type="file" name="file" required></label><label>전달 메모<textarea name="text" placeholder="받는 사람, 전달일 등"></textarea></label><small>이미 전달한 파일만 등록하세요. 검토용 파일은 제외합니다. 여기서 발송되지는 않습니다.</small>';
  if(op==='docNote')body='<select name="op" aria-label="기록 종류"><option value="revise">보완 요청</option><option value="note">메모</option></select><textarea name="text" required placeholder="추가 요청이나 결정 사항을 기록하세요."></textarea>';
- if(op==='docEdit')body=`<label>진행 상태<select name="state">${Object.entries(docStates).map(([k,v])=>'<option value="'+k+'" '+(k===t.state?'selected':'')+'>'+v+'</option>').join('')}</select></label><label>확정 기한${input('due',t.due,'','date')}</label><label>핵심 요청 · 다음 할 일<textarea name="instruction" maxlength="8000">${esc(t.instruction)}</textarea></label><small>제출 기록은 최신 작성본 기준입니다. 파일을 발송하지 않습니다.</small>`;
+ if(op==='docEdit')body=`<label>진행 상태<select name="state">${Object.entries(docStates).map(([k,v])=>'<option value="'+k+'" '+(k===t.state?'selected':'')+'>'+v+'</option>').join('')}</select></label><label>확정 기한${input('due',t.due,'','date')}</label><label>핵심 요청 · 다음 할 일<textarea name="instruction" maxlength="8000">${esc(t.instruction)}</textarea></label><small>제출 여부만 기록합니다. 파일을 발송하지 않습니다.</small>`;
  popup(t.title,`<form class="stack" id="${op}" data-id="${t.id}" data-rev="${t.rev}">${body}<button class="primary">저장</button></form>`);
 }
 async function saveDoc(f,vals){
@@ -401,8 +393,8 @@ async function saveDoc(f,vals){
   if(!file?.size||file.size>25*1024**2)throw Error('25MB 이하의 파일을 선택하세요.');
   const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
   const hash=await sha(await file.arrayBuffer());
-  data.request_id=(await sha(new TextEncoder().encode(data.id+hash))).slice(0,32);
-  data.op='report';
+  data.request_id=(await sha(new TextEncoder().encode(data.id+':delivered:'+hash))).slice(0,32);
+  data.op='report';data.author='전달 최종본';
   data.file={name:file.name,data:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(file)})};
  }
  const r=await api('/action',data);
