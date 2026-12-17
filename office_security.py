@@ -28,11 +28,11 @@ def local_request(handler, *, allow_home_navigation=False):
         return False
     sites = handler.headers.get_all('Sec-Fetch-Site', [])
     # Only the empty home shell and its fixed redirect can be opened this way.
-    # External chat links require a user gesture, never a subresource or frame.
+    # The native launcher's data: page uses a delayed location.replace().
+    # That document navigation has no Sec-Fetch-User, even after a card click.
     if (allow_home_navigation and handler.command == 'GET' and handler.path == '/'
             and not origins
-            and (sites == ['same-site'] or (sites == ['cross-site']
-                 and handler.headers.get_all('Sec-Fetch-User', []) == ['?1']))
+            and sites in (['same-site'], ['cross-site'])
             and handler.headers.get_all('Sec-Fetch-Mode', []) == ['navigate']
             and handler.headers.get_all('Sec-Fetch-Dest', []) == ['document']):
         return True
