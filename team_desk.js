@@ -6,7 +6,7 @@ const stamp=s=>s?s.replace('T',' ').slice(5,16).replace('-','.'):'–';
 const names={'jo-hyeonjin':'조현진','lee-seokhwan':'이석환','ahn-yonghoon':'안용훈','jo-hyeyeon':'조혜연'};
 const menu=['업무 보드','보고·결과물','팀원별 현황','실적 분석','업데이트'];
 const icons=['M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z','M5 3h10l4 4v14H5zM9 11h6M9 15h6M9 7h2','M15 21v-2a6 5 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 4 0 7M17 14q5 1 4 7','M3 20h18M5 16v-5M12 16V4M19 16V8','M4 9a8 8 0 1 1 0 6M4 3v6h6M12 7v6l4 2'];
-let B, section=0, team='전체',filter='진행 업무',query='',owner='',focusId='',reportDay='',period=0,metric='sales',timer,chatAnswer='',chatBusy=false,refreshing=false;
+let B, section=5, team='전체',filter='진행 업무',query='',owner='',focusId='',reportDay='',period=0,metric='sales',timer,chatAnswer='',chatBusy=false,refreshing=false;
 const src=k=>B.meta[k]?.data;
 const btn=(action,label,id='',cls='')=>`<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 const option=(items,value)=>items.map(k=>`<option ${k===value?'selected':''}>${esc(k)}</option>`).join('');
@@ -27,6 +27,10 @@ async function api(path,body){
 }
 async function load(){
  B=await api('/data');
+ B.leaves=B.tasks.filter(leaveKind);
+ const absences=new Set(B.leaves.map(t=>t.id));
+ B.tasks=B.tasks.filter(t=>!absences.has(t.id));
+ B.recent=B.recent.filter(e=>!absences.has(e.id));
  render();
  if(B.syncing&&!refreshing)setTimeout(()=>{if(!panel.open)load().catch(()=>tell('갱신 상태를 확인하세요.'))},3500);
 }
@@ -52,15 +56,184 @@ function stage(t){
  if(t.source!=='업무총괄')return r.status||'자체 업무';
  return r.group==='done'?'원본 완료':r.phase==='report'?`${r.reportRound}차 피드백 대기`:r.phase==='feedback'?`${r.feedbackRound}차 피드백 도착`:r.status;
 }
+
+// Dates on the board are Korean civil dates. Do calendar arithmetic without
+// converting local midnight through the browser's time zone.
+const calPage=5, dayNames='일월화수목금토', leaveTypes=['연차','오전 반차','오후 반차'];
+let selectedDay='', monthKey='', calFilter='전체';
+const isoDate=d=>d.toISOString().slice(0,10);
+const shiftDate=(day,n)=>isoDate(new Date(Date.parse(day+'T00:00:00Z')+n*86400000));
+const dayOf=day=>new Date(day+'T00:00:00Z').getUTCDay();
+const mmdd=day=>day?day.slice(5,10).replace('-','.'):'미정';
+const dateCaption=day=>Number(day.slice(5,7))+'월 '+Number(day.slice(8))+'일 ('+dayNames[dayOf(day)]+')';
+const onTeam=t=>team==='전체'||t.team===team||t.team==='공동';
+const leaveKind=t=>t.source==='직접 등록'&&leaveTypes.find(k=>t.title==='['+k+'] '+t.owner);
+const calIcons={
+ calendar:'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16M8 14h2m4 0h2m-8 3h2',
+ design:'M3 4h18v13H3z M8 21h8m-4-4v4M7 13l4-5 3 3 2-2 2 3',
+ marketing:'M3 10h5l12-5v14L8 14H3z M8 10v4l2 6H6l-2-6'
+};
+function navigation(){
+ const link=(name,op,id,path,chosen,count='')=>`<button class="${chosen?'current':''}" ${chosen?'aria-current="page"':''} data-do="${op}" data-id="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${path}"/></svg>${name}${count!==''?'<b>'+count+'</b>':''}</button>`;
+ const tab=i=>link(menu[i],'nav',i,icons[i],section===i,i===4?B.tasks.filter(inbox).length:'');
+ return '<div class="navTitle">업무 관리</div>'+link('일정표','schedule','전체',calIcons.calendar,section===calPage&&team==='전체')+tab(0)+
+ '<div class="navTitle groupTitle">팀별 일정</div>'+['웹디자인','마케팅'].map((k,i)=>link(k+'팀','schedule',k,i?calIcons.marketing:calIcons.design,section===calPage&&team===k,B.tasks.filter(t=>active(t)&&(t.team===k||t.team==='공동')).length)).join('')+
+ '<div class="navTitle groupTitle">보고 및 분석</div>'+[1,2,3,4].map(tab).join('');
+}
+function chooseDay(day){
+ selectedDay=day;monthKey=day.slice(0,7);
+}
+function monthMove(n){
+ const [y,m]=monthKey.split('-').map(Number);
+ const last=new Date(Date.UTC(y,m+n,0)).getUTCDate();
+ chooseDay(isoDate(new Date(Date.UTC(y,m-1+n,Math.min(+selectedDay.slice(8),last)))));
+}
+function taskEvent(t,day){
+ const r=t.raw, start=t.start||r.ordered_at?.slice(0,10), end=t.due;
+ const closed=t.state==='완료', finish=closed?(t.closedAt||r.completed_at||end||'').slice(0,10):'';
+ const update=r.lastStageAt?.slice(0,10);
+ let kind='',label='';
+ if(finish===day){kind='done';label='완료'}
+ else if(end===day&&(!finish||finish>=day)){kind=closed?'done':'due';label='마감'}
+ else if(update===day){kind='report';label=r.phase==='feedback'?'피드백':'보고'}
+ else if(start===day){kind='start';label=t.start?'시작':t.source==='업무총괄'?'지시':'접수'}
+ else if(start&&start<day&&(!finish||day<finish)&&(!end||day<end)&&(!closed||finish)){
+  kind='span';label=t.state==='보류'?'보류':day>B.today?'예정':waiting(t)?'검토':t.state==='미배정'?'진행 기간':'진행'
+ }else return null;
+ const who=t.owner||r.assignee_name||r.requester||'미배정';
+ return {t,kind,label,title:t.title,op:'detail',id:t.id,sub:[t.team,who,t.owner?t.state:stage(t),end?'기한 '+mmdd(end):''].filter(Boolean).join(' · ')};
+}
+function scheduleFor(day){
+ const rows=[];
+ for(const t of B.leaves){
+  if(!onTeam(t)||t.state==='보류'||day<t.start||day>t.due)continue;
+  rows.push({kind:'leave',label:leaveKind(t),title:t.owner,op:'leave',id:t.id,sub:t.team+' · '+mmdd(t.start)+(t.start!==t.due?' – '+mmdd(t.due):'')});
+ }
+ for(const t of teamTasks()){
+  if(t.missing)continue;
+  const event=taskEvent(t,day);if(event)rows.push(event);
+ }
+ if(team!=='마케팅'){
+  const report=src('design:'+day);
+  const n=report?.members?.reduce((a,m)=>a+m.items.length,0);
+  if(n)rows.push({kind:'report',label:'보고',title:'웹디자인 '+n+'건',op:'daily',id:day,sub:'팀원별 일일보고 보기'});
+ }
+ const rank=['leave','due','start','report','done','span'];
+ return rows.filter(x=>calFilter==='전체'||(calFilter==='업무'?x.kind!=='leave':calFilter==='연차'?x.kind==='leave':x.kind==='due'||(x.kind==='done'&&x.t?.due===day)))
+  .sort((a,b)=>rank.indexOf(a.kind)-rank.indexOf(b.kind)||(+a.t?.priority||9)-(+b.t?.priority||9));
+}
+function eventButton(x,compact){
+ const name=x.label+' · '+x.title+' · '+x.sub;
+ return `<button type="button" class="${compact?'calChip':'agendaRow'} ${x.kind}" data-do="${x.op}" data-id="${esc(x.id)}" title="${esc(name)}" aria-label="${esc(name)}"><span>${esc(x.label)}</span><b>${esc(x.title)}</b>${compact?'':'<small>'+esc(x.sub)+'</small>'}</button>`;
+}
+function calCell(day){
+ const rows=scheduleFor(day),events=rows.filter(x=>x.kind!=='span'),shown=events.slice(0,3);
+ const rest=events.length-shown.length, spanning=rows.length-events.length;
+ const flags=[day===selectedDay?'picked':'',day===B.today?'now':'',day.slice(0,7)!==monthKey?'outside':''].join(' ');
+ return `<div class="calDay ${flags}" data-do="day" data-id="${day}">
+ <button class="dateNum" data-do="day" data-id="${day}" aria-label="${dateCaption(day)} 일정 ${rows.length}건" aria-pressed="${day===selectedDay}"><span>${+day.slice(8)}</span>${day===B.today?'<em>오늘</em>':''}${spanning?'<small title="이 날짜가 업무 기간에 포함된 건수">기간 중 '+spanning+'</small>':''}</button>
+ <div class="calItems">${shown.map(x=>eventButton(x,true)).join('')}${rest?btn('agenda','+'+rest+'건 더보기',day,'calMore'):''}</div>
+ <div class="calDots">${[...new Set(events.map(x=>x.kind))].map(k=>'<i class="'+k+'"></i>').join('')}</div></div>`;
+}
+function agendaRows(day){
+ const rows=scheduleFor(day),exact=rows.filter(x=>x.kind!=='span'),spans=rows.filter(x=>x.kind==='span');
+ const list=a=>a.map(x=>eventButton(x,false)).join('');
+ return (exact.length?list(exact):'<p class="calNone">이 날에 등록된 일정이 없습니다.</p>')+
+ (spans.length?'<h3 class="continuing">기간 중인 업무 · '+spans.length+'</h3>'+list(spans):'');
+}
+// The overview preview can contain the latest feedback instead of the order.
+// Read the original only for visible rows, once per task revision.
+const orderText=new Map();
+let orderObserver;
+function showDirectives(){
+ orderObserver?.disconnect();
+ const root=view.querySelector('.ordersScroll');
+ orderObserver=new IntersectionObserver((entries,observer)=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue;
+   const el=entry.target;
+   observer.unobserve(el);
+   const t=find(el.dataset.id);
+   if(!t)continue;
+   const key=t.id+'-'+t.rev;
+   if(!orderText.has(key)){
+    orderText.set(key,api('/item?id='+encodeURIComponent(t.id)).then(item=>{
+     const info=item.raw.info||{};
+     return (info.summary||info.detail||info.plan||'').trim().slice(0,180);
+    }).catch(()=>{orderText.delete(key);return ''}));
+   }
+   orderText.get(key).then(text=>{
+    if(!text||!el.isConnected)return;
+    const summary=document.createElement('p');summary.textContent=text;el.append(summary);
+   });
+  }
+ },{root,rootMargin:'40px'});
+ root.querySelectorAll('.directive').forEach(el=>orderObserver.observe(el));
+}
+function instructions(){
+ const tasks=teamTasks().filter(t=>t.source==='업무총괄'&&active(t));
+ const rank=t=>today(t)?0:late(t)?1:waiting(t)?3:2;
+ tasks.sort((a,b)=>rank(a)-rank(b)||(+a.priority||9)-(+b.priority||9)||(a.due||'9999').localeCompare(b.due||'9999'));
+ return `<section class="calCard ordersPanel"><div class="calHead"><h2>업무총괄 주요 지시</h2><strong>${tasks.length}</strong></div>
+ <div class="ordersScroll">${tasks.map(t=>`<button class="directive" data-do="detail" data-id="${esc(t.id)}"><span>${teamTag(t.team)}<small class="${late(t)||today(t)?'red':''}">${today(t)?'오늘 마감':late(t)?'기한 지남':t.due?mmdd(t.due)+' 마감':'기한 미정'}</small></span><b>${esc(t.raw.title||t.title)}</b>
+ <small>${esc([t.owner||t.raw.assignee_name,stage(t)].filter(Boolean).join(' · '))}</small></button>`).join('')||'<p class="calNone">진행 중인 지시가 없습니다.</p>'}</div></section>`;
+}
+function calendar(){
+ if(!selectedDay)chooseDay(B.today);
+ const first=monthKey+'-01',from=shiftDate(first,-dayOf(first));
+ const [y,m]=monthKey.split('-').map(Number);
+ const weeks=Math.ceil((dayOf(first)+new Date(Date.UTC(y,m,0)).getUTCDate())/7);
+ const count=scheduleFor(selectedDay).length;
+ const choices=['전체','업무','마감','연차'].map(k=>btn('calFilter',k,k,calFilter===k?'on':'')).join('');
+ const heading=team==='전체'?'일정표':team+'팀 일정표';
+ $('clock').innerHTML='<h1>'+heading+'</h1><small>업무총괄 갱신 '+esc(stamp(B.meta.company?.at)||'기록 없음')+'</small>';
+ view.innerHTML=`<div class="calendarLayout">
+ <section class="calCard monthCard" aria-label="월간 일정표">
+  <div class="monthTools"><div class="monthArrows"><button data-do="month" data-id="-1" aria-label="이전 달">‹</button><h2 aria-live="polite">${y}년 ${m}월</h2><button data-do="month" data-id="1" aria-label="다음 달">›</button>${btn('today','오늘','','goToday')}</div>
+  <div class="switch calSwitch">${choices}</div></div>
+  <div class="weekDays">${[...dayNames].map(s=>'<b>'+s+'</b>').join('')}</div>
+  <div class="monthGrid" style="--weeks:${weeks}">${Array.from({length:weeks*7},(_,i)=>calCell(shiftDate(from,i))).join('')}</div>
+  <div class="calLegend">${[['start','지시·시작'],['due','마감'],['report','보고·피드백'],['leave','연차·반차'],['done','완료']].map(([k,v])=>'<span><i class="'+k+'"></i>'+v+'</span>').join('')}</div>
+ </section>
+ <div class="calAside">
+  <section class="calCard agendaPanel"><div class="calHead"><h2>${dateCaption(selectedDay)}</h2>${btn('agenda','전체 '+count+'건',selectedDay,'agendaAll')}</div>
+  <div class="agendaScroll">${agendaRows(selectedDay)}</div>
+  <div class="calAdd">${btn('create','＋ 업무',selectedDay)}${btn('leave','＋ 연차·반차')}</div></section>
+  ${instructions()}
+ </div></div>`;
+ showDirectives();
+}
+function leaveForm(id){
+ const t=B.leaves.find(x=>x.id===id);
+ if(id&&!t)throw Error('연차 기록을 다시 확인해 주세요.');
+ const who=t?.team||(team==='전체'?'웹디자인':team);
+ popup(t?'연차·반차 수정':'연차·반차 등록',`<form class="grid2" id="leaveForm" data-id="${esc(id)}" data-rev="${t?.rev||0}">
+ ${field('소속 팀','<select name="team">'+option(B.teams.slice(0,2),who)+'</select>')}
+ ${field('이름',input('owner',t?.owner,'팀원 선택 또는 입력','text','list="staff" required maxlength="32"')+'<datalist id="staff">'+option(members())+'</datalist>')}
+ ${field('구분','<select name="kind">'+option(leaveTypes,t?leaveKind(t):'연차')+'</select>',true)}
+ ${field('시작일',input('start',t?.start||selectedDay,'','date','required'))}
+ ${field('종료일',input('due',t?.due||selectedDay,'','date','required'))}
+ ${field('메모',input('instruction',t?.instruction,'인수인계 사항 등'),true)}
+ <footer class="full">${t?'<label><input name="cancel" type="checkbox"> 일정 취소</label>':'<small>팀 업무실에만 기록됩니다.</small>'}<button class="primary">저장</button></footer></form>`);
+}
+
+panel.addEventListener('change',e=>{
+ const f=e.target.form;
+ if(f?.id==='leaveForm'&&(e.target.name==='start'||e.target.name==='kind')){
+  if(f.elements.kind.value!=='연차'||f.elements.start.value>f.elements.due.value)f.elements.due.value=f.elements.start.value;
+ }
+});
 function render(){
- $('nav').innerHTML='<div class="navTitle">실장 업무</div>'+menu.map((s,i)=>`<button class="${section===i?'current':''}" data-do="nav" data-id="${i}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>${s}${i===4?'<b>'+B.tasks.filter(inbox).length+'</b>':''}</button>`).join('');
+ orderObserver?.disconnect();
+ $('nav').innerHTML=navigation();
+ document.body.classList.toggle('calendarMode',section===calPage);
  $('clock').innerHTML=new Date(B.today+'T12:00:00').toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})+'<small>업무총괄 '+stamp(B.meta.company?.at)+' 갱신</small>';
  $('sync').disabled=refreshing||B.syncing;$('sync').textContent=refreshing||B.syncing?'불러오는 중…':'↻　원본 갱신';
  const issues=Object.values(src('sync')||{}).map(v=>v.error).filter(Boolean);
  if(src('company')?.faults?.length)issues.push('세부 이력 갱신 실패 '+src('company').faults.length+'건');
  if(src('design')?.unavailable?.length)issues.push('보고서 미수신 '+src('design').unavailable.join(', '));
  $('notice').textContent=issues.join(' · ');
- [board,reports,roster,stats,updates][section]();
+ [board,reports,roster,stats,updates,calendar][section]();
 }
 function board(){
  const list=teamTasks();
@@ -192,6 +365,17 @@ function chat(text=''){
 }
 async function action(op,id){
  if(op==='close'){panel.close();return}
+ if(op==='schedule'){team=id;section=calPage;calFilter='전체';owner=query='';filter='진행 업무';render();window.scrollTo(0,0);return}
+ if(op==='month'){monthMove(+id);calendar();return}
+ if(op==='today'){chooseDay(B.today);calendar();return}
+ if(op==='calFilter'){calFilter=id;calendar();return}
+ if(op==='day'||op==='agenda'){
+  chooseDay(id);calendar();
+  if(op==='agenda')popup(dateCaption(id)+' 일정',agendaRows(id)+'<div class="calAdd">'+btn('create','＋ 업무',id)+btn('leave','＋ 연차·반차')+'</div>');
+  return
+ }
+ if(op==='daily'){if(panel.open)panel.close();reportDay=id;section=1;render();window.scrollTo(0,0);return}
+ if(op==='leave')return leaveForm(id);
  if(op==='nav'){section=+id;focusId='';render();window.scrollTo(0,0);return}
  if(op==='team'){team=id;focusId='';render();return}
  if(op==='filter'){filter=filter===id?'진행 업무':id;query=owner=focusId='';render();return}
@@ -199,7 +383,7 @@ async function action(op,id){
  if(op==='focus'){if(section===4||id===focusId||innerWidth<=1030)return detail(id);focusId=id;drawList();return}
  if(op==='detail')return detail(id);
  if(op==='result'){if(panel.open&&$('assign')?.dataset.modified){tell('변경 내용을 먼저 저장하세요.');return}return result(id)}
- if(op==='create'){popup('새 업무 등록',form({team:team==='전체'?'마케팅':team,state:'미배정',start:B.today}));return}
+ if(op==='create'){popup('새 업무 등록',form({team:team==='전체'?'마케팅':team,state:'미배정',start:section===calPage?selectedDay:B.today}));return}
  if(op==='seen'){if($('assign').dataset.modified){tell('변경 내용을 먼저 저장하세요.');return}const rev=Number($('assign').dataset.rev);await api('/action',{op,id,rev});await load();return detail(id)}
  if(op==='people'){popup(id+' 명단',`<form class="stack" id="people" data-id="${esc(id)}"><p>한 줄에 한 명씩 입력하세요. 기존 배정 이력은 유지됩니다.</p><textarea name="members" rows="8">${esc(people(id).join('\n'))}</textarea><footer><button class="primary">명단 저장</button></footer></form>`);return}
  if(op==='pick'){popup('결과를 등록할 업무',B.tasks.filter(active).map(t=>btn('result',t.title,t.id)).join('')||empty('진행 중인 업무가 없습니다.'));return}
@@ -234,7 +418,18 @@ panel.addEventListener('submit',async e=>{
    finally{chatBusy=false;if($('chat'))$('chat').querySelector('button').disabled=false}
    return
   }
-  if(f.id==='people'){await api('/action',{op:'people',team:id,members:vals.members.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean)})}
+  if(f.id==='leaveForm'){
+   const name=vals.owner.trim();
+   if(!name||name.includes(','))throw Error('팀원 한 명의 이름을 입력하세요.');
+   if(vals.start>vals.due)throw Error('종료일을 시작일 이후로 지정하세요.');
+   if(vals.kind!=='연차'&&vals.start!==vals.due)throw Error('반차는 하루 단위로 등록하세요.');
+   if(!vals.cancel&&B.leaves.some(t=>t.id!==id&&t.state!=='보류'&&t.team===vals.team&&t.owner===name&&t.start<=vals.due&&t.due>=vals.start&&
+     (vals.kind==='연차'||leaveKind(t)==='연차'||leaveKind(t)===vals.kind)))throw Error('같은 기간에 등록된 연차·반차를 확인하세요.');
+   await api('/action',{op:id?'assign':'create',id,rev:+f.dataset.rev,team:vals.team,owner:name,
+    title:'['+vals.kind+'] '+name,start:vals.start,due:vals.due,instruction:vals.instruction,state:vals.cancel?'보류':'진행 중'});
+   chooseDay(vals.start);calFilter='전체';if(team!=='전체')team=vals.team;
+  }
+  else if(f.id==='people'){await api('/action',{op:'people',team:id,members:vals.members.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean)})}
   else{
    if(f.id==='assign'){
     vals.op=id?'assign':'create';
@@ -245,7 +440,8 @@ panel.addEventListener('submit',async e=>{
     const file=vals.file;vals.file={name:file.name,data:await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(file)})}
    }else delete vals.file;
    const r=await api('/action',{...vals,id,rev:+f.dataset.rev});focusId=r.id;
-   if(!id){section=0;filter='전체 기록';team='전체';owner=query=''}
+   if(!id&&section===calPage){chooseDay(vals.start||vals.due||B.today);calFilter='전체';if(team!=='전체'&&vals.team!=='공동')team=vals.team}
+   else if(!id){section=0;filter='전체 기록';team='전체';owner=query=''}
   }
   panel.close();await load();tell('업무실에 저장했습니다.')
  }catch(ex){tell(ex.message)}
