@@ -133,14 +133,70 @@ def import_company(data):
         return count
 
 
-def company_sync(space=None):
+def company_sync(space=None, *, scheduled_login=False, check=None):
     # CLI, scheduled and web readers must not launch overlapping Ego sessions.
     with closing(sqlite3.connect(STORE/'reader.lock.sqlite3',timeout=0)) as guard:
         try:
             guard.execute('BEGIN IMMEDIATE')
         except sqlite3.OperationalError:
             raise ValueError('업무총괄 갱신이 이미 진행 중입니다.') from None
+        if scheduled_login and space is None:
+            return _authenticated_company_sync(check)
         return _company_sync(space)
+
+
+def _authenticated_company_sync(check):
+    """Use the same site-specific login as Office, in one fresh scheduled space."""
+    import company_overview as site
+    import ego_report_session
+    import ego_workspace
+
+    def permitted():
+        if check is not None:
+            check()
+        with connection() as c:
+            row=c.execute("SELECT body FROM snapshots WHERE key='schedule'").fetchone()
+        if not row or json.loads(row[0]).get('login')!='song':
+            raise ValueError('업무총괄 예약 로그인이 꺼져 있습니다.')
+
+    permitted()
+    # A scheduled read has its own lifetime. Never re-use a completed chat request.
+    run='team-desk-'+uuid.uuid4().hex
+    with tempfile.TemporaryDirectory(dir=STORE) as tmp:
+        folder=Path(tmp)
+        with ego_report_session.Session(site.DB,run,folder) as session:
+            if not session.blank_available:
+                raise ValueError('업무총괄 작업 화면 확인 필요 · 중복 로그인 방지')
+            page=session.new_page()
+            space=int(session.space_id)
+            if page.label!='p1':
+                raise ValueError('업무총괄 첫 화면을 확인할 수 없습니다.')
+            def checkpoint():
+                session.checkpoint()
+                permitted()
+            state=site._login(page,checkpoint,folder)
+            requested=(folder/'login.intent').exists()
+            checkpoint()
+
+    def end_round(action):
+        result=subprocess.run([ego_workspace.executable(),'nodejs','-e',
+            f'const task=await useTaskSpace({space});await task.'+action],
+            capture_output=True,timeout=25,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if result.returncode:
+            raise ValueError('업무총괄 브라우저 상태 확인 필요 · 재시도하지 않았습니다.')
+
+    if state in ('manual_login','manual_sms','challenge'):
+        end_round('handOff()')
+        reason='자동완성' if state=='manual_login' else '문자 인증'
+        raise ValueError(f'업무총괄 {reason} 확인 필요 · Ego 공간 {space}에서 로그인을 완료해 주세요.')
+    if state!='authenticated':
+        raise ValueError(f'업무총괄 로그인 결과 미확인 · Ego 공간 {space} 확인 필요')
+    permitted()
+    changed=_company_sync(space)
+    with connection(True) as c:
+        snapshot(c,'companyLogin',dict(method='sms' if requested else 'session'))
+    end_round('finish({keep:[]})')
+    return changed
 
 
 def _company_sync(space):
@@ -174,9 +230,11 @@ def scheduled():
         prev=c.execute("SELECT body FROM snapshots WHERE key='scheduled'").fetchone()
         if prev and json.loads(prev[0]).get('slot')==slot:
             return
+        config=c.execute("SELECT body FROM snapshots WHERE key='schedule'").fetchone()
+        login=bool(config and json.loads(config[0]).get('login')=='song')
         snapshot(c,'scheduled',dict(slot=slot,running=True))
     try:
-        result=dict(changed=company_sync())
+        result=dict(changed=company_sync(scheduled_login=login))
     except Exception as exc:
         error=str(exc) if type(exc) is ValueError and str(exc).startswith(('업무총괄','원본 목록')) else '업무총괄 연결 실패 · 직전 자료 유지'
         result=dict(error=error)
