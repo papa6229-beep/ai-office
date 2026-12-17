@@ -387,19 +387,31 @@ class DeskServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-class OldLink(BaseHTTPRequestHandler):
-    """Preserve bookmarks without exposing data on the retired port."""
+class LaunchPage(BaseHTTPRequestHandler):
+    """Start a fresh same-site navigation after the native data: window.
+
+    A 302 would carry the original cross-site context through to the board.
+    This endpoint never serves API responses, tokens or user-supplied URLs.
+    """
     def log_message(self, *args):
         pass
 
     def do_GET(self):
         if self.path != '/' or not office_security.local_request(self, allow_home_navigation=True):
             return self.send_error(404)
-        self.send_response(302)
-        self.send_header('Location', f'http://127.0.0.1:{PORT}/')
+        destination = f'http://127.0.0.1:{PORT}/'
+        body = ('<!doctype html><html lang="ko"><meta charset="utf-8">'
+                f'<meta http-equiv="refresh" content="0;url={destination}">'
+                f'<title>팀 업무실 열기</title><a href="{destination}">팀 업무실 열기</a></html>').encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', '0')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
+        self.send_header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header('Content-Length', str(len(body)))
         self.end_headers()
+        self.wfile.write(body)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -464,12 +476,20 @@ class Handler(BaseHTTPRequestHandler):
 def start():
     if not DATABASE.exists():
         return
-    for port, handler in ((PORT, Handler), (OLD_PORT, OldLink)):
+    owned = set()
+    for port, handler in ((PORT, Handler), (OLD_PORT, LaunchPage)):
         try:
             srv = DeskServer(('127.0.0.1', port), handler)
         except OSError:
             continue
         threading.Thread(target=srv.serve_forever, name=f'team-desk-{port}', daemon=True).start()
+        owned.add(port)
+    # Older standalone desks keep running across an Office update. Only
+    # advertise a landing page we own, and never change the saved bookmark.
+    if OLD_PORT in owned and PORT not in owned:
+        import quick_launcher
+        quick_launcher.team_desk_entry = (f'http://127.0.0.1:{PORT}/',
+                                          f'http://127.0.0.1:{OLD_PORT}/')
 
 
 def main():

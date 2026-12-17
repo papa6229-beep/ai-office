@@ -201,6 +201,10 @@ def _suggestions():
     return sorted(items, key=lambda item: item['title'].casefold())
 
 
+# Optional (saved board URL, Office-owned landing URL) for a standalone desk.
+team_desk_entry = None
+
+
 class QuickLauncher:
     def __init__(self, db_path, web_opener=None):
         self.db_path = str(db_path)
@@ -282,6 +286,8 @@ class QuickLauncher:
         items = []
         for row in c.execute('SELECT i.id,title,kind,target,icon,image,position,m.page_id AS page FROM launcher_items i JOIN launcher_item_pages m ON m.item_id=i.id ORDER BY position,i.id'):
             item = dict(row)
+            if team_desk_entry and item['kind'] == 'web' and item['target'] == team_desk_entry[0]:
+                item['target'] = team_desk_entry[1]
             image = item.pop('image')
             item['icon_image'] = image is not None
             item['icon_revision'] = hashlib.sha256(image).hexdigest()[:16] if image is not None else None
