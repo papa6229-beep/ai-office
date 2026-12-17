@@ -22,7 +22,8 @@ import office_security
 ROOT = Path(__file__).resolve().parent
 STORE = ROOT / 'local_backups' / 'team-desk'
 DATABASE = STORE / 'desk.sqlite3'
-PORT = 8774
+PORT = 8775
+OLD_PORT = 8774
 TZ = dt.timezone(dt.timedelta(hours=9))
 TEAMS = ('마케팅', '웹디자인', '공동')
 STATES = ('미배정', '진행 중', '보고 대기', '검토 중', '보류', '완료')
@@ -374,6 +375,33 @@ def apply(data,web=False):
     return result
 
 
+class DeskServer(ThreadingHTTPServer):
+    # TCPServer's default HTTP address reuse allows two listeners on Windows.
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+class OldLink(BaseHTTPRequestHandler):
+    """Preserve bookmarks without exposing data on the retired port."""
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path != '/' or not office_security.local_request(self, allow_home_navigation=True):
+            return self.send_error(404)
+        self.send_response(302)
+        self.send_header('Location', f'http://127.0.0.1:{PORT}/')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -393,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if not office_security.local_request(self):
+        if not office_security.local_request(self, allow_home_navigation=True):
             return self.send({},403)
         url=urllib.parse.urlsplit(self.path)
         files={'/':'team_desk.html','/desk.css':'team_desk.css','/desk.js':'team_desk.js'}
@@ -435,11 +463,12 @@ class Handler(BaseHTTPRequestHandler):
 def start():
     if not DATABASE.exists():
         return
-    try:
-        srv=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
-    except OSError:
-        return
-    threading.Thread(target=srv.serve_forever,name='team-desk',daemon=True).start()
+    for port, handler in ((PORT, Handler), (OLD_PORT, OldLink)):
+        try:
+            srv = DeskServer(('127.0.0.1', port), handler)
+        except OSError:
+            continue
+        threading.Thread(target=srv.serve_forever, name=f'team-desk-{port}', daemon=True).start()
 
 
 def main():
@@ -451,7 +480,7 @@ def main():
     args=p.parse_args()
     init()
     if args.command=='serve':
-        ThreadingHTTPServer(('127.0.0.1',PORT),Handler).serve_forever()
+        DeskServer(('127.0.0.1',PORT),Handler).serve_forever()
         return
     if args.command in ('sync','apply'):
         import office_current_task

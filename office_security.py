@@ -11,7 +11,7 @@ EXTERNAL_CONTENT = (
 )
 
 
-def local_request(handler):
+def local_request(handler, *, allow_home_navigation=False):
     """Reject DNS rebinding, cross-site requests and non-loopback peers early."""
     try:
         if not ipaddress.ip_address(handler.client_address[0]).is_loopback:
@@ -27,6 +27,13 @@ def local_request(handler):
     if len(origins) > 1 or (origins and origins[0] not in {'http://' + h for h in hosts}):
         return False
     sites = handler.headers.get_all('Sec-Fetch-Site', [])
+    # A new tab from Office (same IP, different port) navigates to a
+    # static shell. Never extend this to APIs, scripts, frames or writes.
+    if (allow_home_navigation and handler.command == 'GET' and handler.path == '/'
+            and sites == ['same-site'] and not origins
+            and handler.headers.get_all('Sec-Fetch-Mode', []) == ['navigate']
+            and handler.headers.get_all('Sec-Fetch-Dest', []) == ['document']):
+        return True
     if len(sites) > 1 or (sites and sites[0] not in {'same-origin', 'none'}):
         return False
     return handler.path.startswith('/') and not handler.path.startswith('//')
