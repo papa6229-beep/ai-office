@@ -29,6 +29,7 @@ TEAMS = ('마케팅', '웹디자인', '공동')
 STATES = ('미배정', '진행 중', '보고 대기', '검토 중', '보류', '완료')
 TOKEN = secrets.token_hex(32)
 LOCK = threading.Lock()
+CHECK_HOURS = tuple(range(9,22,2))
 OFFICE = 'http://127.0.0.1:8765'
 WEB = 'https://webdesign-daily-report.vercel.app'
 
@@ -121,13 +122,28 @@ def import_company(data):
             item['state'] = '완료' if item['group']=='done' else '미배정'
             incoming[key] = item
         count = merge(c, '업무총괄', incoming)
-        snapshot(c,'company',{'counts':data['counts'],'faults':data['faults'],'selected':len(incoming)})
-        snapshot(c,'orders', data['orders'])
-        snapshot(c,'yearly', data['yearly'])
+        unavailable=[]
+        for key,label in (('orders','매출'),('yearly','연도별 추이'),('budget','지출')):
+            if data.get(key):
+                snapshot(c,key,data[key])
+            else:
+                unavailable.append(label)
+        snapshot(c,'company',dict(counts=data['counts'],faults=data['faults'],
+                 selected=len(incoming),changed=count,unavailable=unavailable))
         return count
 
 
-def company_sync():
+def company_sync(space=None):
+    # CLI, scheduled and web readers must not launch overlapping Ego sessions.
+    with closing(sqlite3.connect(STORE/'reader.lock.sqlite3',timeout=0)) as guard:
+        try:
+            guard.execute('BEGIN IMMEDIATE')
+        except sqlite3.OperationalError:
+            raise ValueError('업무총괄 갱신이 이미 진행 중입니다.') from None
+        return _company_sync(space)
+
+
+def _company_sync(space):
     import ego_workspace
     with connection() as c:
         known = {k[1:]:json.loads(v).get('stamp') for k,v in
@@ -136,7 +152,7 @@ def company_sync():
         folder=Path(tmp)
         out=folder/'data.json'
         cfg=folder/'job.json'
-        cfg.write_text(dump(dict(known=known, name='팀 업무 갱신 '+uuid.uuid4().hex[:10],
+        cfg.write_text(dump(dict(known=known, space=space, name='팀 업무 갱신 '+uuid.uuid4().hex[:10],
                                  output=out.as_posix())), encoding='utf8')
         entry=folder/'read.mjs'
         entry.write_text('globalThis.deskJob='+dump(cfg.as_posix())+';await import('+
@@ -146,6 +162,28 @@ def company_sync():
         if result.returncode or not out.is_file():
             raise ValueError('업무총괄 연결을 확인하세요. 직전 자료를 유지했습니다.')
         return import_company(json.loads(out.read_text('utf8')))
+
+
+def scheduled():
+    # One local claim per Seoul slot. Never replay a missed or uncertain run.
+    moment=dt.datetime.now(TZ)
+    if moment.hour not in CHECK_HOURS or moment.minute>=10 or not DATABASE.is_file():
+        return
+    slot=moment.strftime('%Y-%m-%dT%H:00')
+    with connection(True) as c:
+        prev=c.execute("SELECT body FROM snapshots WHERE key='scheduled'").fetchone()
+        if prev and json.loads(prev[0]).get('slot')==slot:
+            return
+        snapshot(c,'scheduled',dict(slot=slot,running=True))
+    try:
+        result=dict(changed=company_sync())
+    except Exception as exc:
+        error=str(exc) if type(exc) is ValueError and str(exc).startswith(('업무총괄','원본 목록')) else '업무총괄 연결 실패 · 직전 자료 유지'
+        result=dict(error=error)
+    with connection(True) as c:
+        snapshot(c,'scheduled',dict(slot=slot,**result))
+    if 'error' in result:
+        raise SystemExit(1)
 
 
 def design_read(day):
@@ -494,11 +532,13 @@ def start():
 
 def main():
     p=argparse.ArgumentParser(description='마케팅·웹디자인 통합 업무실')
-    p.add_argument('command',choices=['list','show','sync','apply','reports','stats','serve'])
+    p.add_argument('command',choices=['list','show','sync','apply','reports','stats','serve','scheduled'])
     p.add_argument('--id')
     p.add_argument('--query',default='')
     p.add_argument('--request-id')
     args=p.parse_args()
+    if args.command=='scheduled':
+        return scheduled()
     init()
     if args.command=='serve':
         DeskServer(('127.0.0.1',PORT),Handler).serve_forever()
@@ -526,7 +566,7 @@ def main():
         elif args.command=='reports':
             result=dict(recent=board['recent'],design={k:v['data']['members'] for k,v in board['meta'].items() if k.startswith('design:')})
         else:
-            result={k:v for k,v in board['meta'].items() if k in ('orders','design','company','sync') or k.startswith('people:')}
+            result={k:v for k,v in board['meta'].items() if k in ('orders','budget','design','company','sync','schedule','scheduled') or k.startswith('people:')}
     print(dump(result))
 
 

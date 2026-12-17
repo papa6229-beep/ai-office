@@ -1057,3 +1057,43 @@ nav button:hover,.aux a:hover{background:#30324b}
  .calendarMode #clock small{display:none}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+.moneyStrip,.moneyGrid{display:grid;gap:16px}
+.moneyStrip{grid-template-columns:repeat(4,minmax(0,1fr)) auto;width:100%;text-align:left;align-items:center;padding:12px 18px;margin-bottom:14px;background:white;color:var(--ink);border:1px solid var(--line);border-radius:14px}
+.moneyStrip:hover{border-color:#a6aec5;background:#fafbff}
+.moneyStrip span+span{border-left:1px solid var(--line);padding-left:clamp(10px,1.4vw,28px)}
+.moneyStrip small{display:block;font-weight:500}
+.moneyStrip b,.moneyGrid b{font-variant-numeric:tabular-nums;letter-spacing:-.035em}
+.moneyStrip b{font-size:clamp(15px,1.2vw,21px)}
+.moneyStrip span:nth-child(-n+2) b{color:#2257aa}
+.moneyStrip i{font-size:12px;color:#525e79;font-style:normal}
+.moneyStrip+.calendarLayout{--height:max(668px,calc(100dvh - 201px))}
+.moneyGrid{grid-template-columns:minmax(310px,.85fr) minmax(430px,1.15fr);align-items:start}
+.moneyGrid .box{min-width:0}
+.moneyGrid .pad{padding:18px 22px}
+.moneyGrid select{width:auto;font-size:14px}
+.salesLine,.expenseHead{padding:4px 0 17px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.salesLine b,.expenseHead b{font-size:clamp(22px,2vw,33px);display:block}
+.salesLine b{color:#2257aa}
+.salesLine span,.salesLine p,.expenseRow,.moneyLinks{font-size:13px}
+.salesLine p{margin-top:11px;color:var(--sub)}
+.expenseRow{display:grid;grid-template-columns:65px 1fr 50px minmax(106px,auto);align-items:center;gap:8px;padding:9px 0;text-align:right}
+.expenseRow span{text-align:left}
+.expenseRow i,.expenseRow em{display:block;background:#eef0f6;height:8px;border-radius:8px}
+.expenseRow em{background:#8495b8}
+.expenseRow.marketing em{background:#0a9072}
+.expenseRow.marketing span,.expenseRow.marketing b{font-weight:bold;color:var(--green)}
+.expenseRow+.dim{margin-top:18px}
+.moneyLinks{display:flex;gap:20px;justify-content:flex-end;margin-top:18px}
+.moneyLinks a{color:#455170}
+@media(max-width:1120px){
+ .moneyGrid{grid-template-columns:minmax(286px,.83fr) minmax(390px,1.17fr)}
+ .moneyStrip{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:10px}
+ .moneyStrip i{display:none}
+}
+@media(max-width:985px){.moneyStrip+.calendarLayout{--height:650px}.moneyGrid{grid-template-columns:1fr}}
+@media(max-width:700px){
+ .moneyStrip{grid-template-columns:1fr 1fr}
+ .moneyStrip span:nth-child(3){padding:0;border:0}
+ .moneyGrid .pad{padding:14px}
+ .expenseRow{grid-template-columns:60px 1fr 44px auto;gap:4px}
+}

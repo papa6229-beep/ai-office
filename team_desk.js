@@ -25,8 +25,17 @@ async function api(path,body){
  const res=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:B.token,request_id:crypto.randomUUID().replaceAll('-',''),...body})}:{cache:'no-store'});
  const result=await res.json();if(!res.ok)throw Error(result.error||'자료를 불러오지 못했습니다.');return result
 }
-async function load(){
- B=await api('/data');
+function revision(data){
+ return JSON.stringify([data.token,data.today,data.syncing,data.tasks.map(x=>[x.id,x.rev,x.seen]),
+  Object.entries(data.meta).map(([k,m])=>[k,m.at]),data.meta.scheduled?.data.running]);
+}
+let lastRevision='';
+async function load(data){
+ B=data||await api('/data');
+ lastRevision=revision(B);
+ if(src('orders')?.budget&&B.meta.orders.at>(B.meta.budget?.at||'')){
+  B.meta.budget={at:B.meta.orders.at,data:src('orders').budget};
+ }
  B.leaves=B.tasks.filter(leaveKind);
  const absences=new Set(B.leaves.map(t=>t.id));
  B.tasks=B.tasks.filter(t=>!absences.has(t.id));
@@ -34,12 +43,7 @@ async function load(){
  render();
  if(B.syncing&&!refreshing)setTimeout(()=>{if(!panel.open)load().catch(()=>tell('갱신 상태를 확인하세요.'))},3500);
 }
-window.addEventListener('focus',()=>{
- if(B&&!panel.open&&!refreshing&&!chatBusy&&document.activeElement?.id!=='search'){
-  const scroll=$('list')?.scrollTop||0;
-  load().then(()=>{if($('list'))$('list').scrollTop=scroll}).catch(()=>tell('자료를 새로 읽지 못했습니다.'));
- }
-});
+window.addEventListener('focus',()=>readChanges(false));
 const find=id=>B.tasks.find(t=>t.id===id);
 const people=t=>src('people:'+t)??(t==='웹디자인'?Object.values(names):[]);
 const members=()=>[...new Set([...B.teams.slice(0,2).flatMap(people),...B.tasks.flatMap(t=>t.owner.split(',').map(x=>x.trim()))].filter(Boolean))];
@@ -78,7 +82,7 @@ function navigation(){
  const tab=i=>link(menu[i],'nav',i,icons[i],section===i,i===4?B.tasks.filter(inbox).length:'');
  return '<div class="navTitle">업무 관리</div>'+link('일정표','schedule','전체',calIcons.calendar,section===calPage&&team==='전체')+tab(0)+
  '<div class="navTitle groupTitle">팀별 일정</div>'+['웹디자인','마케팅'].map((k,i)=>link(k+'팀','schedule',k,i?calIcons.marketing:calIcons.design,section===calPage&&team===k,B.tasks.filter(t=>active(t)&&(t.team===k||t.team==='공동')).length)).join('')+
- '<div class="navTitle groupTitle">보고 및 분석</div>'+[1,2,3,4].map(tab).join('');
+ '<div class="navTitle groupTitle">보고 및 분석</div>'+link('매출·비용','nav',6,'M3 5h18v14H3zM3 9h18M7 15h4M16 15h1',section===6)+[1,2,3,4].map(tab).join('');
 }
 function chooseDay(day){
  selectedDay=day;monthKey=day.slice(0,7);
@@ -186,8 +190,8 @@ function calendar(){
  const count=scheduleFor(selectedDay).length;
  const choices=['전체','업무','마감','연차'].map(k=>btn('calFilter',k,k,calFilter===k?'on':'')).join('');
  const heading=team==='전체'?'일정표':team+'팀 일정표';
- $('clock').innerHTML='<h1>'+heading+'</h1><small>업무총괄 갱신 '+esc(stamp(B.meta.company?.at)||'기록 없음')+'</small>';
- view.innerHTML=`<div class="calendarLayout">
+ $('clock').innerHTML='<h1>'+heading+'</h1><small>'+syncCaption()+'</small>';
+ view.innerHTML=moneyStrip()+`<div class="calendarLayout">
  <section class="calCard monthCard" aria-label="월간 일정표">
   <div class="monthTools"><div class="monthArrows"><button data-do="month" data-id="-1" aria-label="이전 달">‹</button><h2 aria-live="polite">${y}년 ${m}월</h2><button data-do="month" data-id="1" aria-label="다음 달">›</button>${btn('today','오늘','','goToday')}</div>
   <div class="switch calSwitch">${choices}</div></div>
@@ -227,13 +231,24 @@ function render(){
  orderObserver?.disconnect();
  $('nav').innerHTML=navigation();
  document.body.classList.toggle('calendarMode',section===calPage);
- $('clock').innerHTML=new Date(B.today+'T12:00:00').toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})+'<small>업무총괄 '+stamp(B.meta.company?.at)+' 갱신</small>';
+ $('clock').innerHTML=new Date(B.today+'T12:00:00').toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})+'<small>'+syncCaption()+'</small>';
  $('sync').disabled=refreshing||B.syncing;$('sync').textContent=refreshing||B.syncing?'불러오는 중…':'↻　원본 갱신';
- const issues=Object.values(src('sync')||{}).map(v=>v.error).filter(Boolean);
+ const issues=[src('sync')?.design?.error].filter(Boolean);
+ const attempt=[B.meta.scheduled,B.meta.sync].filter(Boolean).sort((a,b)=>b.at.localeCompare(a.at))[0];
+ if(attempt&&attempt.at>=(B.meta.company?.at||'')){
+  const error=attempt.data.error||attempt.data.company?.error;
+  if(error)issues.push(stamp(attempt.at)+' · '+error);
+  if(attempt.data.running&&Date.now()-Date.parse(attempt.at)>360000)issues.push('자동 확인 중단 · 직전 자료 표시');
+ }
+ const expected=latestSlot();
+ if(expected&&Date.now()-Date.parse(expected+':00+09:00')>600000&&
+    (B.meta.company?.at||'')<expected&&(!attempt||attempt.at<expected))issues.push('예약 확인 누락 · 직전 자료 표시');
+ if(src('company')?.unavailable?.length)issues.push(src('company').unavailable.join(' · ')+' 갱신 실패 · 마지막 자료 표시');
+ if(src('orders')?.budget===null)issues.push('지출 갱신 실패 · 마지막 자료 표시');
  if(src('company')?.faults?.length)issues.push('세부 이력 갱신 실패 '+src('company').faults.length+'건');
  if(src('design')?.unavailable?.length)issues.push('보고서 미수신 '+src('design').unavailable.join(', '));
  $('notice').textContent=issues.join(' · ');
- [board,reports,roster,stats,updates,calendar][section]();
+ [board,reports,roster,stats,updates,calendar,finance][section]();
 }
 function board(){
  const list=teamTasks();
@@ -333,6 +348,88 @@ function roster(){
 const metrics={visits:'유입',signups:'가입',orders:'주문',sales:'매출',aov:'객단가'};
 const unit=k=>({visits:'명',signups:'명',orders:'건',sales:'원',aov:'원'})[k];
 const amount=(v,k)=>v==null?'–':fmt(v)+unit(k);
+const expenseLabels={vendor:'대금결제',opex:'운영비',labor:'인건비',ship:'운송비',mkt:'마케팅비',tax:'세금',refund:'환불'};
+let costMonth='';
+function syncCaption(){
+ const last='업무총괄 확인 '+esc(stamp(B.meta.company?.at));
+ const hours=src('schedule')?.hours;
+ if(!hours?.length)return last;
+ const hour=Number(new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Asia/Seoul'}).format(new Date()));
+ const next=hours.find(n=>n>hour);
+ if(src('scheduled')?.running&&Date.now()-Date.parse(B.meta.scheduled.at)<360000)return last+' · 자동 확인 중';
+ return last+' · 다음 '+(next?'':'내일 ')+String(next||hours[0]).padStart(2,'0')+':00';
+}
+function moneyData(){
+ const windows=src('orders')?.windows||[];
+ return {day:windows.find(w=>w.label==='오늘 실적'),month:windows.find(w=>w.label==='이번달 실적'),budget:src('budget')?.at(-1)};
+}
+const won=value=>Number.isFinite(value)?fmt(value)+'원':'–';
+const prior=value=>typeof value==='object'?value?.prior:value;
+function moneyStrip(){
+ const {day,month,budget}=moneyData();
+ if(!day&&!month&&!budget)return btn('nav','매출·비용 보기  ›',6,'flat');
+ const monthName=m=>m?Number(m.slice(5,7))+'월':'월간';
+ const items=[
+  [day?stamp(day.curRange.to).slice(0,5)+' 매출 · '+(day.curRange.asOf||''):'일 매출',day?.current.sales],
+  [monthName(month?.curRange.to)+' 누적 매출',month?.current.sales],
+  [monthName(budget?.month)+' 총지출',budget?.total],
+  ['지출 중 마케팅비',budget?.items.mkt]];
+ return `<button class="moneyStrip" data-do="nav" data-id="6" aria-label="매출·비용 상세 보기">${items.map(([label,value])=>`<span><small>${esc(label)}</small><b>${won(value)}</b></span>`).join('')}<i>상세 보기　›</i></button>`;
+}
+function finance(updateCost=false){
+ const {day,month,budget}=moneyData(),history=src('budget')||[];
+ const cost=history.find(r=>r.month===costMonth)||budget;
+ const sale=(label,w)=>{
+  if(!w)return empty('매출 자료 없음');
+  const v=w.current.sales,base=prior(w.comparisons.find(c=>c.yearsAgo===1)?.metrics.sales);
+  const pct=base>0&&Number.isFinite(v)?(v/base-1)*100:null;
+  return `<div class="salesLine"><small>${label} · ${esc(w.curRange.from.slice(5))} ~ ${esc(w.curRange.to.slice(5))}</small><b>${won(v)}</b>
+   <span>전년 동기 ${pct==null?'비교 불가':`<strong class="${pct<0?'red':'green'}">${pct>0?'+':''}${pct.toFixed(1)}%</strong>`}</span>
+   <p>주문 ${fmt(w.current.orders)}건　·　객단가 ${won(w.current.aov)}</p></div>`;
+ };
+ const chooser=cost?'<select id="costMonth" aria-label="지출 월">'+option(history.map(x=>x.month).reverse(),cost.month)+'</select>':'';
+ const spending=cost?`<div class="expenseHead"><small>${esc(cost.month)} 총지출</small><b>${won(cost.total)}</b></div>`+
+  Object.entries(cost.items).sort((a,b)=>b[1]-a[1]).map(([key,v])=>{
+   const pct=cost.total>0?Math.max(0,Math.min(100,v/cost.total*100)):0;
+   return `<div class="expenseRow ${key==='mkt'?'marketing':''}"><span>${expenseLabels[key]}</span><i><em style="width:${pct}%"></em></i><small>${pct.toFixed(1)}%</small><b>${won(v)}</b></div>`;
+  }).join('')+`<p class="dim">예산운영 · KCP, 주계좌, 오프라인 합산　${stamp(B.meta.budget.at)} 조회</p>`:empty('지출 자료 없음');
+ if(updateCost&&$('costDetail')){$('costDetail').innerHTML=spending;return}
+ view.innerHTML=title('매출·비용','바나나몰 주문 매출과 비앤앤컴퍼니 지출입니다. 집계 범위가 달라 차액은 이익으로 계산하지 않습니다.')+
+ '<div class="moneyGrid">'+box('바나나몰 매출',sale('하루',day)+sale('월 누적',month)+`<p class="dim">주문 통계 · ${esc(src('orders')?.asOf||'기준일 미확인')} 기준</p>`,btn('nav','실적 분석  ›',3,'flat'))+
+ box('비앤앤컴퍼니 지출','<div id="costDetail">'+spending+'</div>',chooser)+'</div>'+
+ '<div class="moneyLinks"><a href="https://song.bbnn.kr/orders" target="_blank" rel="noreferrer">주문 통계 ↗</a><a href="https://song.bbnn.kr/budget" target="_blank" rel="noreferrer">예산운영 ↗</a></div>';
+}
+view.addEventListener('change',e=>{if(e.target.id==='costMonth'){costMonth=e.target.value;finance(true)}});
+// Only read local data after a scheduled slot. No browser-side upstream calls.
+let checking=false;
+let checkedSlot='';
+function latestSlot(){
+ const local=new Date(Date.now()+9*3600000).toISOString(),hour=+local.slice(11,13);
+ const due=src('schedule')?.hours?.filter(n=>n<=hour).at(-1);
+ return due?local.slice(0,11)+String(due).padStart(2,'0')+':00':'';
+}
+function canUpdate(){
+ return B&&!document.hidden&&!panel.open&&!refreshing&&!chatBusy&&!document.activeElement?.matches('input,textarea,select,[contenteditable]');
+}
+async function readChanges(timed){
+ if(checking||!canUpdate())return;
+ const slot=latestSlot();
+ if(timed&&(!slot||checkedSlot===slot||src('scheduled')?.slot===slot&&!src('scheduled').running))return;
+ checking=true;
+ const before=B;
+ try{
+  const data=await api('/data');
+  if(!canUpdate()||before!==B)return;
+  const overdue=slot&&Date.now()-Date.parse(slot+':00+09:00')>600000;
+  if(overdue)checkedSlot=slot;
+  if(revision(data)!==lastRevision||(timed&&overdue&&(B.meta.company?.at||'')<slot)){
+   const pos=['list','monthGrid','ordersScroll','agendaScroll'].map(k=>[k,document.querySelector('#'+k+',.'+k)?.scrollTop]);
+   await load(data);
+   for(const [k,y] of pos){const el=document.querySelector('#'+k+',.'+k);if(el&&y)el.scrollTop=y}
+  }
+ }catch{tell('업무실 연결을 확인하세요. 직전 자료를 표시합니다.')}finally{checking=false}
+}
+setInterval(()=>readChanges(true),60000);
 function stats(){
  const data=src('orders'),w=data?.windows[period],y=src('yearly'),series=y?.metrics[metric];
  const change=(v,b)=>{if(v==null||!b)return '비교값 없음';const r=100*(v/b-1);return `<span class="${r<0?'red':'green'}">${r>0?'+':''}${r.toFixed(1)}%</span>`};
@@ -340,8 +437,8 @@ function stats(){
  if(w){
  const prev=w.comparisons.find(x=>x.yearsAgo===1);
  body=`<div class="box">${head('바나나몰 실적',`<select id="period" aria-label="비교 기간">${data.windows.map((x,i)=>'<option value="'+i+'" '+(period===i?'selected':'')+'>'+esc(x.label)+'</option>').join('')}</select>`)}
- <div class="statGrid">${Object.entries(metrics).map(([k,n])=>`<div><small>${n}</small><strong class="num">${amount(w.current[k],k)}</strong><small>전년 동기　${change(w.current[k],prev?.metrics[k])}</small></div>`).join('')}</div>
- <div class="pad"><p class="dim">${esc(w.curRange.from)} ~ ${esc(w.curRange.to)} · ${esc(data.asOf)} 기준</p><details class="topspace"><summary>연도별 같은 기간 비교</summary>${table(['비교',...Object.values(metrics)],w.comparisons.map(a=>[esc(a.label),...Object.keys(metrics).map(k=>amount(a.metrics[k],k))]))}</details></div></div>`;
+ <div class="statGrid">${Object.entries(metrics).map(([k,n])=>`<div><small>${n}</small><strong class="num">${amount(w.current[k],k)}</strong><small>전년 동기　${change(w.current[k],prior(prev?.metrics[k]))}</small></div>`).join('')}</div>
+ <div class="pad"><p class="dim">${esc(w.curRange.from)} ~ ${esc(w.curRange.to)} · ${esc(data.asOf)} 기준</p><details class="topspace"><summary>연도별 같은 기간 비교</summary>${table(['비교',...Object.values(metrics)],w.comparisons.map(a=>[esc(a.label),...Object.keys(metrics).map(k=>amount(prior(a.metrics[k]),k))]))}</details></div></div>`;
  }
  if(series){
  const ys=series.years.slice(-2), max=Math.max(1,...ys.flatMap(k=>series.data[k]).filter(Number.isFinite));
@@ -354,7 +451,12 @@ function stats(){
 }
 function updates(){
  const a=B.tasks.filter(inbox);const c=src('company');
+ const run=src('scheduled');
+ const schedule=src('schedule')?box('업무총괄 자동 확인',
+  '<p>매일　'+src('schedule').hours.map(h=>String(h).padStart(2,'0')+':00').join(' · ')+'</p>'+
+  '<p class="sub">'+(run?stamp(B.meta.scheduled.at)+'　'+(run.error?esc(run.error):run.running?(Date.now()-Date.parse(B.meta.scheduled.at)>360000?'완료 미확인':'확인 중'):'업무 변경 '+fmt(run.changed)+'건'):'첫 예약 확인 대기 중')+'</p>'):'';
  view.innerHTML=title('업데이트','원본에서 새로 확인되거나 변경된 업무입니다. 확인 처리는 이 업무실에만 기록됩니다.')+
+ schedule+
  '<div class="stack">'+box('원본 연결',`<p>업무총괄　${stamp(B.meta.company?.at)} · 전체 ${(c?.counts||[]).reduce((a,b)=>a+b,0)}건 중 관련 업무 ${c?.selected||0}건</p><p class="sub">비앤앤컴퍼니의 업무명과 원 담당자로 두 팀의 업무를 분류합니다. 직접 배정한 내용은 원본 갱신 후에도 유지됩니다.</p><hr class="rule"><p>웹디자인 보고서　${stamp(B.meta.design?.at)} · 최근 8일 조회</p><p class="sub">마케팅 전용 채널별 매출·재고는 별도 로그인 항목입니다. 실적 분석에는 업무총괄의 주문 통계가 표시됩니다.</p>`)+
  '<section class="box">'+head('미확인 '+a.length+'건')+(a.map(listRow).join('')||empty('모두 확인했습니다.'))+'</section></div>'
 }
