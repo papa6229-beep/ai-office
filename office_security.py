@@ -27,10 +27,12 @@ def local_request(handler, *, allow_home_navigation=False):
     if len(origins) > 1 or (origins and origins[0] not in {'http://' + h for h in hosts}):
         return False
     sites = handler.headers.get_all('Sec-Fetch-Site', [])
-    # A new tab from Office (same IP, different port) navigates to a
-    # static shell. Never extend this to APIs, scripts, frames or writes.
+    # Only the empty home shell and its fixed redirect can be opened this way.
+    # External chat links require a user gesture, never a subresource or frame.
     if (allow_home_navigation and handler.command == 'GET' and handler.path == '/'
-            and sites == ['same-site'] and not origins
+            and not origins
+            and (sites == ['same-site'] or (sites == ['cross-site']
+                 and handler.headers.get_all('Sec-Fetch-User', []) == ['?1']))
             and handler.headers.get_all('Sec-Fetch-Mode', []) == ['navigate']
             and handler.headers.get_all('Sec-Fetch-Dest', []) == ['document']):
         return True

@@ -414,6 +414,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Cross-Origin-Opener-Policy','same-origin')
         self.send_header('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'")
         if filename:
             self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+urllib.parse.quote(filename,safe=''))
