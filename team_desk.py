@@ -574,6 +574,8 @@ class Handler(BaseHTTPRequestHandler):
 def start():
     if not DATABASE.exists():
         return
+    import report_writer
+    report_writer.start()
     owned = set()
     for port, handler in ((PORT, Handler), (OLD_PORT, LaunchPage)):
         try:
@@ -601,6 +603,8 @@ def main():
         return scheduled()
     init()
     if args.command=='serve':
+        import report_writer
+        report_writer.start()
         DeskServer(('127.0.0.1',PORT),Handler).serve_forever()
         return
     if args.command in ('sync','apply'):

@@ -26,7 +26,10 @@ def guidance(thread):
             '번들 Python으로 team_reports.py list 후 제목과 내용을 대조한다. '
             '일치하는 건에 team_reports.py attach --request-id 현재요청ID --id 건ID --index 첨부순번(1부터) '
             '--rev 현재rev --delivered --note 전달근거 를 실행한다. 신규 주제는 --id 및 --rev 대신 --title 제목을 사용한다. '
-            '모호하면 임의로 연결하지 않는다. 등록 결과의 파일명을 확인한다. 외부 발신은 별도 지시가 필요하다.\n')
+            '모호하면 임의로 연결하지 않는다. 등록 결과의 파일명을 확인한다. 외부 발신은 별도 지시가 필요하다. '
+            '보완 보고서 작성·대조 시 report_writer.load_case(건ID)로 해당 최종본 근거와 요청별 draft를 조회한다. '
+            '지시가 따로 주어지면 두 번째 인자로 해당 원문을 넣는다. 초안 저장 지시 시 office_current_task.require_current(현재요청ID) 확인 후 '
+            '반환값의 draft만 수정해 report_writer.save(반환값)로 저장하며 http://127.0.0.1:8776/#건ID 로 안내한다.\n')
 
 
 def create(c,title,*,instruction='',start='',info=None,archive=False):

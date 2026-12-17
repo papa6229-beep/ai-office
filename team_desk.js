@@ -385,6 +385,7 @@ function docBody(t){
  const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
  const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
  $('docBody').innerHTML=box(t.title,`<div class="docMeta">${tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):t.raw.reportPlan?.length?'일정별 관리':'확정 기한 없음'}</small></div>
+ <div class="docActs">${btn('docWrite','보고서 작성 · 요청 대조',t.id,'primary')}</div>
  <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
  ${info.brief?'<p class="dim">'+esc(info.brief)+'</p>':''}
  ${reportPlan(t)}
@@ -403,6 +404,7 @@ async function docAction(op,id){
  const t=docItem;
  if(op==='docNew')return popup('보고 요청 추가',`<form class="stack" id="docCreate"><label>보고서 제목${input('title','','','text','required maxlength="240"')}</label><label>요청 내용<textarea required name="instruction" maxlength="8000"></textarea></label><label>확정 기한 (선택)${input('due','','','date')}</label><button class="primary">추가</button></form>`);
  if(!t||t.id!==docKey)return;
+ if(op==='docWrite'&&id===t.id){location.assign('http://127.0.0.1:8776/#'+encodeURIComponent(t.id));return}
  if(op==='docStep'){
   const event=t.raw.reportPlan[+id],done=planDone(t,+id);
   await api('/action',{op:'note',id:t.id,rev:t.rev,author:'보고 일정',text:'#'+(+id+1)+' '+(done?'확인 취소':'확인 완료')+' · '+event.date+' '+event.title});
