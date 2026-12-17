@@ -1005,6 +1005,12 @@ if __name__=='__main__':
     work_log.start(DB)
     import design_team
     design_team.start(DB)
+    # Keep the private team desk on its own loopback port.
+    try:
+        import team_desk
+        team_desk.start()
+    except Exception as exc:
+        print('[WARNING] Team desk: ' + type(exc).__name__, flush=True)
     import brand_status
     brand_status.start(DB)
     import cs_pilot
