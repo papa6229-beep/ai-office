@@ -1114,6 +1114,18 @@ nav button:hover,.aux a:hover{background:#30324b}
 .docVersion small{display:block;margin-top:3px}
 .docVersion i{font-style:normal;font-size:19px;margin-left:auto}
 .docHint{margin-top:13px}
+.reportPlan{margin:16px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.reportStep{display:grid;width:100%;grid-template-columns:90px minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;padding:13px 14px;border:0;border-radius:0}
+.reportStep+.reportStep{border-top:1px solid var(--line)}
+.reportStep b{color:#254f93;font-variant-numeric:tabular-nums}
+.reportStep small,.docExchange small{display:block;line-height:1.55;font-size:12px;font-weight:400}
+.reportStep span small{margin-top:3px}
+.reportStep i{font-size:12px;color:#586887;font-style:normal}
+.reportStep.checked{background:#f2fbf6}
+.reportStep.checked i{color:#087456}
+.docExchange{padding:14px 16px;border-radius:10px;background:#f4f6fa;font-size:13px}
+.docExchange p{margin-top:9px;white-space:pre-wrap}
+@media(max-width:650px){.reportStep{grid-template-columns:1fr auto;gap:5px}.reportStep span{grid-column:1/-1}.reportStep i{grid-area:1/2}.reportStep b small{display:inline;padding-left:8px}}
 @media(max-width:760px){.docLayout{grid-template-columns:1fr}.docIndex #docRows{max-height:220px;overflow:auto}}
 @media(max-width:1120px){
  .moneyGrid{grid-template-columns:minmax(286px,.83fr) minmax(390px,1.17fr)}

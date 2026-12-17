@@ -1,0 +1,285 @@
+"""Local report tracking. Only read the configured, verified NateOn conversation."""
+import datetime as dt
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from contextlib import closing
+
+import team_desk as desk
+import team_reports
+
+DB = desk.ROOT / 'office.db'
+REQUEST = re.compile(r'보고서|보고\s*(?:일|용|가능|해|부탁|요청|자료|예정|드|바랍|하|할|기한)|(?:관련|업무|보고)\s*피드백|보완\s*(?:요청|해)|재보고')
+FOLLOW = re.compile(r'보고|자료|공유|협의|문의|취합|정리|예정|확인하|제출|마감|전달|보완|까지|가능|일정|잡아|[월화수목금토일]요일|오늘|내일|다음\s*주|차주|팀장|기한|요청|완료|배포|기다리|추가|예상|조사|복귀')
+SKIP = re.compile(r'비밀번호|비번|아이디(?!어)|인증번호|계좌번호|급여|인사평가|진급|퇴사|퇴직|면담|징계|경조사|부고|주민번호|권고사직',re.I)
+TIME = re.compile(r'(\d{1,2}):(\d{2})\s*(AM|PM|오전|오후)?',re.I)
+
+
+def compact(text):
+    return re.sub(r'\s+', '', text).casefold()
+
+
+def fingerprint(side, text):
+    return hashlib.sha256((side+'|'+compact(text)).encode()).hexdigest()
+
+
+def read_messages(nodes):
+    out=[]
+    previous=''
+    for kind,value in nodes:
+        if kind in ('send_time','receive_time'):
+            m=TIME.search(value)
+            if m:
+                h,minute,part=m.groups()
+                h=int(h) if not part else int(h)%12+(12 if part.upper() in ('PM','오후') else 0)
+                previous=f'{h:02}:{minute}'
+                if out and out[-1]['side']==kind.split('_')[0] and not out[-1]['clock']:
+                    out[-1]['clock']=previous
+        if kind in ('receive_message','send_message') and value.strip():
+            side=kind.split('_')[0]
+            out.append(dict(side=side,body=value.strip(),clock='',key=fingerprint(side,value)))
+    return out
+
+
+def join(older,newer):
+    for length in range(min(len(older),len(newer)),0,-1):
+        if [x['key'] for x in older[-length:]]==[x['key'] for x in newer[:length]]:
+            return older[:-length]+newer
+    return None
+
+
+def cursor(messages,tail):
+    for length in range(min(len(tail),len(messages)),0,-1):
+        for i in range(len(messages),length-1,-1):
+            if [m['key'] for m in messages[i-length:i]]==tail[-length:]:
+                if length>1 or len(messages[i-1]['body'])>=8:
+                    return i
+    return None
+
+
+def config(c):
+    r=c.execute("SELECT body FROM snapshots WHERE key='reportWatch'").fetchone()
+    return json.loads(r[0]) if r else {}
+
+
+def notifications(sender,since):
+    with closing(sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True,timeout=4)) as c:
+        return c.execute("""SELECT received,body FROM office_notifications
+            WHERE source='네이트온' AND title=? AND received>? ORDER BY received LIMIT 100""",
+            (sender,since)).fetchall()
+
+
+def screen(guest,tree,sender):
+    from nateon_file_send import NATE
+    prefix=NATE+':id/'
+    labels=[n.get('text') for n in tree.iter('node') if n.get('resource-id')==prefix+'header_title']
+    if labels!=[sender]:
+        raise ValueError('대화방 확인 필요')
+    return read_messages([(n.get('resource-id','')[len(prefix):],n.get('text',''))
+                        for n in tree.iter('node') if n.get('resource-id','').startswith(prefix)])
+
+
+def matches(text,body):
+    prefix=compact((body or '').rstrip('.…'))
+    return len(prefix)>5 and compact(text).startswith(prefix)
+
+
+def collect(cfg,alerts):
+    import nateon_guest as ng
+    import nateon_file_send as nate
+    sender=cfg['sender']
+    if not alerts and not ng._port_open(ng.PORTS[0]):
+        raise ValueError('네이트온 연결 대기')
+    ng.connect()
+    with ng._startup_lock(time.monotonic()+3,'send.lock'):
+        guest=nate.Guest()
+        tree=guest.tree()
+        header=nate._id(tree,nate.NATE+':id/header_title')
+        if header is None or header.get('text')!=sender:
+            if not alerts and not cfg.get('waiting'):
+                raise ValueError('수신 대기')
+            tree=nate._open_chat(guest,sender)
+        latest=screen(guest,tree,sender)
+        if not latest:
+            raise ValueError('대화 확인 필요')
+        # A new notification can precede the synchronized chat by a few seconds.
+        # Do not consume it until the actual request is also visible.
+        request_alerts=[b for _,b in alerts if b and REQUEST.search(b) and not SKIP.search(b)]
+        messages=latest
+        # On the dedicated guest only, bridge a clipped long message with exact overlap.
+        moved=0
+        try:
+            for _ in range(6):
+                pos=cursor(messages,cfg['tail'])
+                if pos is not None and all(any(m['side']=='receive' and matches(m['body'],b)
+                                               for m in messages) for b in request_alerts):
+                    return messages[pos:],latest
+                if pos is not None:
+                    raise ValueError('대화 동기화 대기')
+                # When the previous tail has scrolled off, a long, unique
+                # notification can anchor the first request in the new batch.
+                if request_alerts and len(compact(request_alerts[0]))>=30:
+                    hits=[i for i,m in enumerate(messages) if m['side']=='receive' and matches(m['body'],request_alerts[0])]
+                    if len(hits)==1 and all(any(m['side']=='receive' and matches(m['body'],b)
+                                                 for m in messages[hits[0]:]) for b in request_alerts):
+                        return messages[hits[0]:],latest
+                if nate._id(tree,nate.NATE+':id/view_list') is None:
+                    break
+                guest.call('shell','input','swipe','113','512','113','1710','525')
+                moved+=1
+                tree=guest.tree()
+                earlier=screen(guest,tree,sender)
+                merged=join(earlier,messages)
+                if not merged or len(merged)==len(messages):
+                    break
+                messages=merged
+        finally:
+            for _ in range(moved):
+                screen(guest,tree,sender)
+                guest.call('shell','input','swipe','114','1850','114','385','340')
+                tree=guest.tree()
+                current=screen(guest,tree,sender)
+                if current and current[-1]['key']==latest[-1]['key']:
+                    break
+        raise ValueError('이전 대화와 연결 확인 필요')
+
+
+def calendar_dates(body,day):
+    dates=[]
+    for m in re.finditer(r'(?<!\d)(\d{1,2})\s*(?:월\s*|/)(\d{1,2})일?(?!\d)',body):
+        try:
+            value=dt.date(day.year,int(m[1]),int(m[2]))
+            if day.month==12 and value.month==1:
+                value=value.replace(year=day.year+1)
+            dates.append(value)
+        except ValueError:
+            continue
+    if dates:
+        return list(dict.fromkeys(dates))
+    for token,offset in [('모레',2),('내일',1),('오늘',0)]:
+        if token in body:
+            return [day+dt.timedelta(days=offset)]
+    m=re.search(r'(다음\s*주|차주|이번\s*주)?\s*([월화수목금토일])요일',body)
+    if m:
+        delta='월화수목금토일'.index(m[2])-day.weekday()
+        if m[1] and not m[1].startswith('이번'):
+            delta+=7
+        elif delta<0:
+            delta+=7
+        return [day+dt.timedelta(days=delta)]
+    return []
+
+
+def put(c,key,messages,events,*,points=None,summary=None):
+    t=desk.detail(c,key)
+    if t.get('priority')!=team_reports.MARK:
+        raise ValueError('보고서 대상 확인 필요')
+    raw=t['raw']
+    info=raw.setdefault('info',{})
+    known={m.get('key') for m in info.get('requests',[])}
+    updates=[m for m in messages if m['key'] not in known]
+    if not updates:
+        return 0
+    info['requests']=list(reversed(updates))+info.get('requests',[])
+    if points is not None:
+        info['points']=points
+    if summary:
+        info['brief']=summary
+    else:
+        # A later reply does not confirm a submission or replace agreed dates.
+        raw['reportPreview']=updates[-1]['label']+' · '+updates[-1]['body'].splitlines()[0][:100]
+    plan=raw.setdefault('reportPlan',[])
+    for event in events:
+        if not any((e['date'],e['title'])==(event['date'],event['title']) for e in plan):
+            plan.append(event)
+    raw['reportChanged']=desk.now()
+    local=json.loads(c.execute('SELECT local FROM tasks WHERE id=?',(key,)).fetchone()[0])
+    if any(x['side']=='receive' and REQUEST.search(x['body']) for x in updates):
+        local['state']='진행 중'
+    c.execute('UPDATE tasks SET raw=?,local=?,changed=?,rev=rev+1,seen=0 WHERE id=?',
+              (desk.dump(raw),desk.dump(local),desk.now(),key))
+    return len(updates)
+
+
+def message(row,when,sender):
+    return dict(label=sender if row['side']=='receive' else '내 답변',side=row['side'],
+                when=when,key=when+'|'+row['key'],body=row['body'])
+
+
+def route(c,cfg,rows,alerts):
+    now=dt.datetime.now(desk.TZ)
+    active=cfg.get('active')
+    recent=cfg.get('lastRelevant',0)
+    groups={}
+    scheduled={}
+    for row in rows:
+        text=row['body']
+        incoming=row['side']=='receive'
+        is_request=incoming and REQUEST.search(text)
+        if SKIP.search(text):
+            active=None
+            continue
+        hits=[k for k,words in cfg['topics'].items() if any(compact(w) in compact(text) for w in words)]
+        if not is_request and len(hits)==1 and FOLLOW.search(text):
+            active=hits[0]
+            recent=now.timestamp()
+        if not is_request and (not active or now.timestamp()-recent>3600 or not FOLLOW.search(text)):
+            continue
+        if is_request:
+            if len(hits)==1:
+                active=hits[0]
+            elif len(hits)>1 or not active or now.timestamp()-recent>3600 or len(text)>220:
+                title=text.splitlines()[0].strip()[:80]
+                active=team_reports.create(c,title,instruction='새 보고 요청 · 내용과 연결 대상 확인',start=now.date().isoformat(),info={'from':'네이트온 · '+cfg['sender']})
+                if len(title)>6:
+                    cfg['topics'][active]=[title]
+        if not active:
+            continue
+        recent=now.timestamp()
+        stamp=next((ts for ts,b in alerts if incoming and matches(text,b)),None)
+        day=dt.datetime.fromtimestamp(stamp,desk.TZ).date() if stamp else now.date()
+        clock=dt.datetime.fromtimestamp(stamp,desk.TZ).strftime('%H:%M') if stamp else row['clock']
+        when=day.isoformat()+' '+(clock or now.strftime('%H:%M')+' 확인')
+        groups.setdefault(active,[]).append(message(row,when,cfg['sender']))
+        if not re.search(r'취소|연기|미정|어렵|불가|지난|완료했던',text):
+            for line in text.splitlines():
+                if not re.search(r'까지|예정|공유|전달|보고|잡아|취합|가능|정리|제출|하겠',line):
+                    continue
+                for date in calendar_dates(line,day):
+                    if day<=date<=day+dt.timedelta(days=90):
+                        scheduled.setdefault(active,[]).append(dict(date=date.isoformat(),kind='확인 필요',
+                            title=line.strip()[:85],detail='대화에서 추출한 일정 후보 · '+when))
+    cfg.update(active=active,lastRelevant=recent,waiting=bool(active and now.timestamp()-recent<3600))
+    return sum(put(c,k,ms,scheduled.get(k,[])) for k,ms in groups.items())
+
+
+def run():
+    if not desk.DATABASE.exists():
+        return
+    with desk.connection() as c:
+        cfg=config(c)
+    if not cfg.get('enabled'):
+        return
+    try:
+        alerts=notifications(cfg['sender'],cfg['since'])
+        rows,latest=collect(cfg,alerts)
+        with desk.connection(True) as c:
+            if config(c)!=cfg:
+                return
+            count=route(c,cfg,rows,alerts)
+            if alerts:
+                cfg['since']=max(x[0] for x in alerts)
+            cfg['tail']=[m['key'] for m in latest[-7:]]
+            desk.snapshot(c,'reportWatch',cfg)
+            desk.snapshot(c,'reportCheck',dict(state='확인',changed=count))
+    except Exception as error:
+        reason=str(error) if type(error) is ValueError and str(error) in {
+            '대화방 확인 필요','네이트온 연결 대기','수신 대기','대화 동기화 대기','대화 확인 필요','이전 대화와 연결 확인 필요'} else '대화 연결 확인 필요'
+        with desk.connection(True) as c:
+            desk.snapshot(c,'reportCheck',dict(state=reason,changed=0))
+
+
+if __name__=='__main__':
+    run()
