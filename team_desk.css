@@ -1085,6 +1085,36 @@ nav button:hover,.aux a:hover{background:#30324b}
 .expenseRow+.dim{margin-top:18px}
 .moneyLinks{display:flex;gap:20px;justify-content:flex-end;margin-top:18px}
 .moneyLinks a{color:#455170}
+.docLayout{display:grid;grid-template-columns:minmax(245px,30%) minmax(0,1fr);align-items:start;gap:18px}
+.docIndex{overflow:hidden}
+.docTools{display:grid;gap:12px;padding:15px}
+.docTools .switch button{flex:1;padding:6px 2px;white-space:nowrap}
+.docRow{display:grid;width:100%;gap:6px;border:0;border-top:1px solid var(--line);border-radius:0;text-align:left;padding:15px;line-height:1.5}
+.docRow>span,.docMeta,.docActs{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.docRow>span{justify-content:space-between}
+.docRow>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.docRow small,.docVersion small{font-weight:400}
+.docRow.chosen{box-shadow:inset 4px 0 var(--yellow);background:#fff9eb}
+#docBody,#docBody .box{min-width:0;overflow-wrap:anywhere}
+.docLead{margin:13px 0;font-size:15px;font-weight:600}
+.docFeedback{border-left:3px solid #eaaa16;background:#fffaed;padding:10px 14px;margin-bottom:13px}
+.docPoints{padding-left:22px;margin:12px 0;line-height:1.8}
+.docPoints li::marker{color:#8094c2}
+.docSources{border-top:1px solid var(--line);padding-top:14px}
+.docSources summary{font-size:13px;color:#40577e;font-weight:700}
+.docSources article{border-bottom:1px solid var(--line);padding:14px 0}
+.docSources p{font-size:13px;line-height:1.7;margin-top:5px}
+.docActs{margin-top:18px}
+.docActs button{font-size:13px;padding:8px 12px}
+.docVersion{display:flex;align-items:center;gap:14px;text-decoration:none;color:var(--ink);padding:12px 0;border-bottom:1px solid var(--line)}
+.docVersion:first-child{padding-top:0}
+.docVersion:hover b{color:var(--green);text-decoration:underline}
+.docVersion strong{background:#edf1f9;color:#415579;border-radius:7px;padding:5px 9px}
+.docVersion:first-child strong{background:#dff6ec;color:#08604b}
+.docVersion small{display:block;margin-top:3px}
+.docVersion i{font-style:normal;font-size:19px;margin-left:auto}
+.docHint{margin-top:13px}
+@media(max-width:760px){.docLayout{grid-template-columns:1fr}.docIndex #docRows{max-height:220px;overflow:auto}}
 @media(max-width:1120px){
  .moneyGrid{grid-template-columns:minmax(286px,.83fr) minmax(390px,1.17fr)}
  .moneyStrip{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:10px}

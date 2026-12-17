@@ -8,6 +8,10 @@ const menu=['업무 보드','보고·결과물','팀원별 현황','실적 분�
 const icons=['M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z','M5 3h10l4 4v14H5zM9 11h6M9 15h6M9 7h2','M15 21v-2a6 5 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 4 0 7M17 14q5 1 4 7','M3 20h18M5 16v-5M12 16V4M19 16V8','M4 9a8 8 0 1 1 0 6M4 3v6h6M12 7v6l4 2'];
 let B, section=5, team='전체',filter='진행 업무',query='',owner='',focusId='',reportDay='',period=0,metric='sales',timer,chatAnswer='',chatBusy=false,refreshing=false;
 const src=k=>B.meta[k]?.data;
+if(location.hash==='#reports')section=7;
+window.addEventListener('hashchange',()=>{
+ if(location.hash==='#reports'&&B){section=7;render();window.scrollTo(0,0)}
+});
 const btn=(action,label,id='',cls='')=>`<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 const option=(items,value)=>items.map(k=>`<option ${k===value?'selected':''}>${esc(k)}</option>`).join('');
 const tag=(v,c='')=>`<span class="tag ${c}">${esc(v)}</span>`;
@@ -36,8 +40,9 @@ async function load(data){
  if(src('orders')?.budget&&B.meta.orders.at>(B.meta.budget?.at||'')){
   B.meta.budget={at:B.meta.orders.at,data:src('orders').budget};
  }
+ B.documents=B.tasks.filter(t=>t.source==='직접 등록'&&t.priority==='보고관리');
  B.leaves=B.tasks.filter(leaveKind);
- const absences=new Set(B.leaves.map(t=>t.id));
+ const absences=new Set([...B.leaves,...B.documents].map(t=>t.id));
  B.tasks=B.tasks.filter(t=>!absences.has(t.id));
  B.recent=B.recent.filter(e=>!absences.has(e.id));
  render();
@@ -82,7 +87,7 @@ function navigation(){
  const tab=i=>link(menu[i],'nav',i,icons[i],section===i,i===4?B.tasks.filter(inbox).length:'');
  return '<div class="navTitle">업무 관리</div>'+link('일정표','schedule','전체',calIcons.calendar,section===calPage&&team==='전체')+tab(0)+
  '<div class="navTitle groupTitle">팀별 일정</div>'+['웹디자인','마케팅'].map((k,i)=>link(k+'팀','schedule',k,i?calIcons.marketing:calIcons.design,section===calPage&&team===k,B.tasks.filter(t=>active(t)&&(t.team===k||t.team==='공동')).length)).join('')+
- '<div class="navTitle groupTitle">보고 및 분석</div>'+link('매출·비용','nav',6,'M3 5h18v14H3zM3 9h18M7 15h4M16 15h1',section===6)+[1,2,3,4].map(tab).join('');
+ '<div class="navTitle groupTitle">보고 및 분석</div>'+link('보고서 관리','nav',7,'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6',section===7)+link('매출·비용','nav',6,'M3 5h18v14H3zM3 9h18M7 15h4M16 15h1',section===6)+[1,2,3,4].map(tab).join('');
 }
 function chooseDay(day){
  selectedDay=day;monthKey=day.slice(0,7);
@@ -228,6 +233,8 @@ panel.addEventListener('change',e=>{
  }
 });
 function render(){
+ if(section===7&&location.hash!=='#reports')history.replaceState(null,'','#reports');
+ if(section!==7&&location.hash==='#reports')history.replaceState(null,'',location.pathname+location.search);
  orderObserver?.disconnect();
  $('nav').innerHTML=navigation();
  document.body.classList.toggle('calendarMode',section===calPage);
@@ -248,7 +255,7 @@ function render(){
  if(src('company')?.faults?.length)issues.push('세부 이력 갱신 실패 '+src('company').faults.length+'건');
  if(src('design')?.unavailable?.length)issues.push('보고서 미수신 '+src('design').unavailable.join(', '));
  $('notice').textContent=issues.join(' · ');
- [board,reports,roster,stats,updates,calendar,finance][section]();
+ [board,reports,roster,stats,updates,calendar,finance,reportDesk][section]();
 }
 function board(){
  const list=teamTasks();
@@ -326,6 +333,83 @@ async function result(id){
  <footer class="full"><small>팀원에게 자동 발송되지 않습니다.</small>${btn('detail','업무 보기',id)}<button class="primary">기록 저장</button></footer></form>
  <div>${t.history.filter(h=>h.text||h.link||h.fileId).map(eventHtml).join('')}</div>`)
 }
+const docStates={'미배정':'요청 확인','진행 중':'작성·보완','검토 중':'작성본 등록','보고 대기':'제출 기록','완료':'종결','보류':'지난 기록'};
+let docKey='',docFilter='진행',docTerm='',docItem,docSeq=0;
+const docPast=t=>['완료','보류'].includes(t.state);
+const docFiles=t=>t.history.filter(h=>h.fileId);
+const docDate=s=>esc((s||'').slice(0,10).replaceAll('-','.'));
+function reportDesk(){
+ view.innerHTML=title('보고서 관리','요청부터 보완, 제출까지 주제별로 모아 봅니다.',btn('docNew','＋ 보고 요청 추가','','primary'))+
+ `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div class="switch">${['진행','지난 기록','전체'].map(k=>btn('docFilter',k,k,k===docFilter?'on':'')).join('')}</div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
+ docRows();
+}
+function docRows(){
+ const rows=B.documents.filter(t=>docFilter==='전체'||docPast(t)===(docFilter==='지난 기록')).filter(t=>(t.title+' '+t.instruction).toLowerCase().includes(docTerm.trim().toLowerCase())).sort((a,b)=>b.changed.localeCompare(a.changed)||b.start.localeCompare(a.start));
+ if(!rows.some(t=>t.id===docKey))docKey=rows[0]?.id||'';
+ $('docRows').innerHTML=rows.map(t=>`<button data-do="docOpen" data-id="${esc(t.id)}" class="docRow ${docKey===t.id?'chosen':''}"><span>${tag(docStates[t.state],t.state==='검토 중'?'wd':docPast(t)?'':'mk')}<small>${docDate(t.start||t.raw.ordered_at)}</small></span><b>${esc(t.title)}</b><small>${esc(t.due?'기한 '+t.due:t.instruction)}</small></button>`).join('')||empty('해당하는 보고서가 없습니다.');
+ const seq=++docSeq;
+ docItem=null;
+ if(!docKey){$('docBody').innerHTML=empty('보고서를 선택하거나 새 요청을 추가하세요.');return}
+ $('docBody').innerHTML=empty('요청과 작성본을 불러오는 중입니다.');
+ api('/item?id='+encodeURIComponent(docKey)).then(t=>{
+  if(seq!==docSeq||section!==7||t.id!==docKey)return;
+  docItem=t;docBody(t);
+ }).catch(()=>{if(seq===docSeq&&$('docBody'))$('docBody').innerHTML=empty('상세 내용을 읽지 못했습니다.')});
+}
+function docBody(t){
+ const info=t.raw.info||{},files=docFiles(t),requests=info.requests||[];
+ const versions=files.map((h,i)=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>v${files.length-i}</strong><span><b>${esc(h.fileName)}</b><small>${docDate(h.at)}　${esc(h.text||'작성본')}${i===0?'　· 최신':''}</small></span><i>↓</i></a>`).join('');
+ // Anchor each submission/feedback to the version that existed at that event.
+ let version=0;
+ const notes=[...t.history].reverse().filter(h=>{
+  if(h.fileId){version++;return false}
+  if(h.kind==='업무 등록')return false;
+  if(h.fields?.state==='보고 대기'&&version)h.fields={...h.fields,version};
+  if(h.kind==='보완 요청'&&version)h.author='v'+version+' 기준';
+  return true;
+ }).reverse();
+ const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.version&&'v'+h.fields.version,h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
+ const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
+ $('docBody').innerHTML=box(t.title,`<div class="docMeta">${tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):'확정 기한 없음'}</small></div>
+ <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
+ ${extra?`<div class="docFeedback"><strong>최근 보완 요청</strong><p class="block">${esc(extra.text)}</p></div>`:''}
+ ${info.points?.length?`<ul class="docPoints">${info.points.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:''}
+ ${requests.length?`<details class="docSources"><summary>요청 원문과 후속 대화 · ${requests.length}건</summary>${requests.map(r=>`<article><small>${esc(r.label)}　${esc(r.when)}</small><p class="block">${esc(r.body)}</p></article>`).join('')}</details>`:''}
+ <div class="docActs">${btn('docFile','＋ 작성본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','진행 상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
+ box('작성본 · '+files.length+'개',(versions||'<p class="dim">오피스 채팅에 보고서를 올리거나 여기서 파일을 등록하세요.</p>')+'<p class="dim docHint">작성본 등록과 실제 제출은 별도로 기록됩니다.</p>')+
+ (timeline?box('진행 이력',timeline):'');
+}
+function docAction(op,id){
+ if(op==='docFilter'){docFilter=id;reportDesk();return}
+ if(op==='docOpen'){docKey=id;docRows();return}
+ const t=docItem;
+ if(op==='docNew')return popup('보고 요청 추가',`<form class="stack" id="docCreate"><label>보고서 제목${input('title','','','text','required maxlength="240"')}</label><label>요청 내용<textarea required name="instruction" maxlength="8000"></textarea></label><label>확정 기한 (선택)${input('due','','','date')}</label><button class="primary">추가</button></form>`);
+ if(!t||t.id!==docKey)return;
+ if(op==='docAsk')return chat('팀 업무실 보고서 관리 '+t.id+' 「'+t.title+'」의 요청을 확인하고 '+(docFiles(t).length?'최신 작성본과 대조해서 이미 답한 내용과 추가로 필요한 내용만 정리해 줘.':'제출할 항목과 먼저 확보해야 하는 자료를 정리해 줘.'));
+ let body='';
+ if(op==='docFile')body='<label>작성본 파일 (최대 25MB)<input type="file" name="file" required></label><label>수정한 내용<textarea name="text" placeholder="이번 버전의 변경사항"></textarea></label>';
+ if(op==='docNote')body='<select name="op" aria-label="기록 종류"><option value="revise">보완 요청</option><option value="note">메모</option></select><textarea name="text" required placeholder="추가 요청이나 결정 사항을 기록하세요."></textarea>';
+ if(op==='docEdit')body=`<label>진행 상태<select name="state">${Object.entries(docStates).map(([k,v])=>'<option value="'+k+'" '+(k===t.state?'selected':'')+'>'+v+'</option>').join('')}</select></label><label>확정 기한${input('due',t.due,'','date')}</label><label>핵심 요청 · 다음 할 일<textarea name="instruction" maxlength="8000">${esc(t.instruction)}</textarea></label><small>제출 기록은 최신 작성본 기준입니다. 파일을 발송하지 않습니다.</small>`;
+ popup(t.title,`<form class="stack" id="${op}" data-id="${t.id}" data-rev="${t.rev}">${body}<button class="primary">저장</button></form>`);
+}
+async function saveDoc(f,vals){
+ const data={id:f.dataset.id,rev:+f.dataset.rev,...vals};
+ if(f.id==='docCreate')Object.assign(data,{op:'create',team:'공동',priority:'보고관리',start:B.today});
+ if(f.id==='docEdit')data.op='assign';
+ if(f.id==='docFile'){
+  const file=vals.file;
+  if(!file?.size||file.size>25*1024**2)throw Error('25MB 이하의 파일을 선택하세요.');
+  const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
+  const hash=await sha(await file.arrayBuffer());
+  data.request_id=(await sha(new TextEncoder().encode(data.id+hash))).slice(0,32);
+  data.op='report';
+  data.file={name:file.name,data:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(file)})};
+ }
+ const r=await api('/action',data);
+ docKey=r.id;docFilter='전체';docTerm='';panel.close();await load();
+ tell(f.id==='docFile'&&r.rev<=data.rev?'같은 파일이 이미 등록되어 있습니다.':'보고서 관리에 저장했습니다.');
+}
+view.addEventListener('input',e=>{if(e.target.id==='docSearch'){docTerm=e.target.value;docRows()}});
 function reports(){
  const days=Object.keys(B.meta).filter(k=>k.startsWith('design:')).sort().reverse().map(k=>k.slice(7));
  if(!days.includes(reportDay))reportDay=days.find(k=>src('design:'+k).members.some(m=>m.items.length))||days[0];
@@ -466,6 +550,7 @@ function chat(text=''){
  <div class="chatText block" id="reply">${esc(chatBusy?'답변을 기다리는 중입니다.':chatAnswer||'예시  ·  팀 업무실에서 미배정 업무를 기한순으로 보여줘')}</div>`)
 }
 async function action(op,id){
+ if(op.startsWith('doc'))return docAction(op,id);
  if(op==='close'){panel.close();return}
  if(op==='schedule'){team=id;section=calPage;calFilter='전체';owner=query='';filter='진행 업무';render();window.scrollTo(0,0);return}
  if(op==='month'){monthMove(+id);calendar();return}
@@ -513,6 +598,7 @@ panel.addEventListener('submit',async e=>{
  if(f.dataset.busy)return;
  f.dataset.busy='1';const submit=f.querySelector('button.primary');submit.disabled=true;
  try{
+  if(f.id.startsWith('doc'))return await saveDoc(f,vals);
   if(f.id==='chat'){
    if(chatBusy)return;
    chatBusy=true;$('reply').textContent='에이메스가 확인 중입니다. 오피스에서도 진행 상황을 볼 수 있습니다.';

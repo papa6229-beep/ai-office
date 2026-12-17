@@ -618,6 +618,9 @@ def main():
             result=detail(c,args.id)
     else:
         board=overview()
+        report_ids={t['id'] for t in board['tasks'] if t['source']=='직접 등록' and t['priority']=='보고관리'}
+        board['tasks']=[t for t in board['tasks'] if t['id'] not in report_ids]
+        board['recent']=[h for h in board['recent'] if h['id'] not in report_ids]
         if args.command=='list':
             result=[{k:t[k] for k in ('id','rev','team','title','owner','state','due','seen','missing')}
                     for t in board['tasks'] if args.query.casefold() in dump(t).casefold()]

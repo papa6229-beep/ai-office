@@ -450,7 +450,15 @@ def _envelope(context,attachments,instructions):
     text+='\n\n[AI OFFICE 실행 안내]\n'+receipt['reference']
     if guidance:text+='\n\n이번에 추가·갱신된 지침(현재 요청·상위 규칙 우선):\n'+guidance
     text+='\n첫 진행·최종 답변 첫 줄에 '+tag+'를 붙이세요(화면에서 제거됨). 별도 응답은 desktop_chat_bridge.publish_answer("'+context['request_id']+'", 답변), 진행은 publish_progress로 전달할 수 있습니다.'
-    if attachments:text+='\n첨부 파일(현재 요청에 연결된 실제 파일):\n'+'\n'.join(attachments)
+    if attachments:
+        text+='\n첨부 파일(현재 요청에 연결된 실제 파일):\n'+'\n'.join(attachments)
+        if any(str(path).lower().endswith(('.docx','.doc','.pdf','.pptx','.xlsx','.hwp','.hwpx','.md','.txt')) for path in attachments):
+            try:
+                import team_reports
+                text+=team_reports.guidance(receipt['target'].rsplit('|',1)[-1])
+            except (ImportError, OSError, sqlite3.Error, ValueError):
+                # A private desk may be offline. Never block normal chat uploads.
+                pass
     text+=request_boundary.current_notice(context)
     text+=__import__('notion_memory').prompt(context['user_goal'])
     text+='\n\n[현재 실행 목표 재확인]\n'+context['user_goal']+'\n'+tag
