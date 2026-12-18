@@ -409,7 +409,12 @@ function reportDesk(){
  const check=B.meta.reportCheck;
  const status=check?'네이트온 · '+stamp(check.at)+' '+check.data.state+(check.data.changed?' · 대화 '+check.data.changed+'건 반영':''):'요청과 보완사항을 주제별로 확인합니다.';
  const han=src('reportHanbiro');
- view.innerHTML=title('보고서 관리',status+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+reportInboxBar()+
+ const deliveries=src('reportDelivery')?.items||[];
+ const pending=deliveries.filter(x=>x.state!=='보관 완료');
+ const receipt=deliveries.length?'<details class="docSources"><summary>네이트온 자동 정리 · '+(pending.length?'확인 필요 '+pending.length+'건':'최근 전달 내역')+'</summary>'+
+  deliveries.map(x=>'<div class="aiLine"><span>'+esc(x.day)+' '+esc(x.clock)+'　'+esc(x.title)+'</span>'+tag(x.state,x.state==='보관 완료'?'ok':'mk')+(x.task?btn('docCalendar','보고서 열기',x.task):'')+'</div>').join('')+'</details>':'';
+ const auto=src('reportWatch')?.enabled&&src('reportDelivery')?.enabled?'　·　파일·웹 링크 자동 정리 켜짐':'';
+ view.innerHTML=title('보고서 관리',status+auto+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+receipt+reportInboxBar()+
  `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div class="switch">${['진행','지난 기록','전체'].map(k=>btn('docFilter',k,k,k===docFilter?'on':'')).join('')}</div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
  docRows();
 }
@@ -428,9 +433,9 @@ function docRows(){
 }
 function docBody(t){
  const info=t.raw.info||{},files=docFiles(t),requests=info.requests||[];
- const sent=t.history.find(h=>h.kind==='결과 보고'&&h.author==='전달 최종본'&&(h.fileId||h.link));
+ const sent=t.history.find(h=>h.kind==='결과 보고'&&h.author==='전달 최종본'&&(h.fileId||h.link||h.sentName));
  const web=sent&&!sent.fileId&&/^https?:\/\//i.test(sent.link);
- const finalFile=web?`<a class="docVersion" href="${esc(sent.link)}" target="_blank" rel="noopener noreferrer"><strong>웹</strong><span><b>전달한 웹 보고서 열기</b><small>${esc(sent.text)}</small></span><i>↗</i></a>`:
+ const finalFile=sent?.sentName?`<p class="aiAlert">${esc(sent.text)} · 이전 파일은 최종본으로 표시하지 않습니다.</p>`:web?`<a class="docVersion" href="${esc(sent.link)}" target="_blank" rel="noopener noreferrer"><strong>웹</strong><span><b>전달한 웹 보고서 열기</b><small>${esc(sent.text)}</small></span><i>↗</i></a>`:
  files.map(h=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>최종</strong><span><b>${esc(h.fileName)}</b><small>등록일 ${docDate(h.at)}　${esc(h.text)}</small></span><i>↓</i></a>`).join('');
  const closed=t.state==='완료';
  const latest=requests.filter(r=>r.side).slice(0,4);
@@ -439,7 +444,7 @@ function docBody(t){
  const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
  $('docBody').innerHTML=box(t.title,`<div class="docMeta">${teamTag(t.team)+tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):t.raw.reportPlan?.length?'일정별 관리':'확정 기한 없음'}</small></div>
  ${closed?finalFile:'<div id="aiPanel" aria-live="polite">작성 상태를 확인하고 있습니다.</div>'}
- ${web&&files.length?`<details class="docSources"><summary>참고용 Word 사본</summary><a href="/file/${esc(files[0].fileId)}" download>${esc(files[0].fileName)}</a></details>`:''}
+ ${web&&files.length?`<details class="docSources"><summary>이전 등록 파일 · 참고용</summary><a href="/file/${esc(files[0].fileId)}" download>${esc(files[0].fileName)}</a></details>`:''}
  <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
  ${info.brief?'<p class="dim">'+esc(info.brief)+'</p>':''}
  ${reportPlan(t)}

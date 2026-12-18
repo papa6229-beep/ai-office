@@ -43,6 +43,9 @@ def clean(s):
 
 def source_file(c, t):
     for h in t['history']:
+        if h.get('author') == reports.FINAL and (h.get('sentName') or
+                (h.get('link') and not h.get('fileId') and t['raw'].get('deliveryId'))):
+            return '', b''
         if h.get('author') == reports.FINAL and h.get('fileId'):
             f = c.execute('SELECT name,data FROM files WHERE task=? AND id=?',
                           (t['id'], h['fileId'])).fetchone()

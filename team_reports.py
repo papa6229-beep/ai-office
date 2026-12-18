@@ -62,9 +62,9 @@ def cases(c):
             continue
         item=desk.detail(c,key)
         final=next((h for h in item['history'] if h.get('author')==FINAL and h['kind']=='결과 보고'
-                    and (h.get('fileId') or h.get('link'))),{})
+                    and (h.get('fileId') or h.get('link') or h.get('sentName'))),{})
         yield dict(id=key,title=item['title'],rev=rev,state=STATES[item['state']],due=item['due'],
-                   final=final.get('fileName') or ('웹 보고서' if final.get('link') else None),updated=changed)
+                   final=final.get('fileName') or final.get('sentName') or ('웹 보고서' if final.get('link') else None),updated=changed)
 
 
 def attach(c,key,rev,blob,name,note,*,delivered):

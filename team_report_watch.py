@@ -9,6 +9,7 @@ from contextlib import closing
 
 import team_desk as desk
 import team_reports
+import report_delivery
 
 DB = desk.ROOT / 'office.db'
 REQUEST = re.compile(r'보고서|보고\s*(?:일|용|가능|해|부탁|요청|자료|예정|드|바랍|하|할|기한)|(?:관련|업무|보고)\s*피드백|보완\s*(?:요청|해)|재보고')
@@ -27,26 +28,39 @@ def fingerprint(side, text):
 
 def read_messages(nodes):
     out=[]
-    previous=''
+    previous={}
     for kind,value in nodes:
         if kind in ('send_time','receive_time'):
             m=TIME.search(value)
             if m:
                 h,minute,part=m.groups()
                 h=int(h) if not part else int(h)%12+(12 if part.upper() in ('PM','오후') else 0)
-                previous=f'{h:02}:{minute}'
-                if out and out[-1]['side']==kind.split('_')[0] and not out[-1]['clock']:
-                    out[-1]['clock']=previous
-        if kind in ('receive_message','send_message') and value.strip():
+                side=kind.split('_')[0]
+                previous[side]=f'{h:02}:{minute}'
+                # The Android card's time node precedes its body. A clipped
+                # previous bubble must not borrow the next attachment's time.
+        if kind in ('receive_message','send_message','send_file_name') and value.strip():
             side=kind.split('_')[0]
-            out.append(dict(side=side,body=value.strip(),clock='',key=fingerprint(side,value)))
+            file=kind=='send_file_name'
+            key=fingerprint(side,value)
+            clock=previous.pop(side,'')
+            if file or (side=='send' and report_delivery.URL.search(value)):
+                key=hashlib.sha256((side+'|'+value.strip()).encode()).hexdigest()
+            out.append(dict(side=side,body=value.strip(),clock=clock,key=key,file=file))
+            previous.clear()
+        if kind=='send_file_size' and out and out[-1].get('file'):
+            out[-1]['size']=value
     return out
 
 
 def join(older,newer):
     for length in range(min(len(older),len(newer)),0,-1):
         if [x['key'] for x in older[-length:]]==[x['key'] for x in newer[:length]]:
-            return older[:-length]+newer
+            merged=[dict(x) for x in newer]
+            for a,b in zip(older[-length:],merged):
+                for field in ('size','clock'):
+                    if not b.get(field) and a.get(field):b[field]=a[field]
+            return older[:-length]+merged
     return None
 
 
@@ -77,8 +91,11 @@ def screen(guest,tree,sender):
     labels=[n.get('text') for n in tree.iter('node') if n.get('resource-id')==prefix+'header_title']
     if labels!=[sender]:
         raise ValueError('대화방 확인 필요')
-    return read_messages([(n.get('resource-id','')[len(prefix):],n.get('text',''))
-                        for n in tree.iter('node') if n.get('resource-id','').startswith(prefix)])
+    nodes=[(n.get('resource-id','')[len(prefix):],n.get('text',''))
+           for n in tree.iter('node') if n.get('resource-id','').startswith(prefix)]
+    if any(re.search('send.*(?:fail|retry|resend)|(?:fail|retry).*send',k) for k,_ in nodes):
+        raise ValueError('발신 상태 확인 필요')
+    return read_messages(nodes)
 
 
 def matches(text,body):
@@ -135,15 +152,24 @@ def collect(cfg,alerts):
     import nateon_guest as ng
     import nateon_file_send as nate
     sender=cfg['sender']
-    if not alerts and not ng._port_open(ng.PORTS[0]):
+    watch_delivery=report_delivery.enabled(sender)
+    if not watch_delivery and not alerts and not ng._port_open(ng.PORTS[0]):
         raise ValueError('네이트온 연결 대기')
+    class Reader(nate.Guest):
+        # Loading a report preview can take longer than a normal text screen.
+        def call(self,*args,**kwargs):
+            if args==('shell','-T','sh','-s'):
+                kwargs.setdefault('timeout',32)
+            return super().call(*args,**kwargs)
     ng.connect()
     with ng._startup_lock(time.monotonic()+3,'send.lock'):
-        guest=nate.Guest()
+        guest=Reader()
         tree=guest.tree()
+        if tree.tag=='unavailable':
+            raise ValueError('기기 화면 응답 지연')
         header=nate._id(tree,nate.NATE+':id/header_title')
         if header is None or header.get('text')!=sender:
-            if not alerts and not cfg.get('waiting'):
+            if not watch_delivery and not alerts and not cfg.get('waiting'):
                 raise ValueError('수신 대기')
             tree=open_inbox(guest,nate,sender)
         latest=screen(guest,tree,sender)
@@ -165,7 +191,7 @@ def collect(cfg,alerts):
                     raise ValueError('대화 동기화 대기')
                 # When the previous tail has scrolled off, a long, unique
                 # notification can anchor the first request in the new batch.
-                if request_alerts and len(compact(request_alerts[0]))>=30:
+                if not watch_delivery and request_alerts and len(compact(request_alerts[0]))>=30:
                     hits=[i for i,m in enumerate(messages) if m['side']=='receive' and matches(m['body'],request_alerts[0])]
                     if len(hits)==1 and all(any(m['side']=='receive' and matches(m['body'],b)
                                                  for m in messages[hits[0]:]) for b in request_alerts):
@@ -230,9 +256,10 @@ def put(c,key,messages,events,*,points=None,summary=None):
     info['requests']=list(reversed(updates))+info.get('requests',[])
     if points is not None:
         info['points']=points
+    request=any(x['side']=='receive' and REQUEST.search(x['body']) for x in updates)
     if summary:
         info['brief']=summary
-    else:
+    elif request or not (t['state']=='완료' and raw.get('deliveryId')):
         # A later reply does not confirm a submission or replace agreed dates.
         raw['reportPreview']=updates[-1]['label']+' · '+updates[-1]['body'].splitlines()[0][:100]
     plan=raw.setdefault('reportPlan',[])
@@ -241,7 +268,7 @@ def put(c,key,messages,events,*,points=None,summary=None):
             plan.append(event)
     raw['reportChanged']=desk.now()
     local=json.loads(c.execute('SELECT local FROM tasks WHERE id=?',(key,)).fetchone()[0])
-    if any(x['side']=='receive' and REQUEST.search(x['body']) for x in updates):
+    if request:
         local['state']='진행 중'
     c.execute('UPDATE tasks SET raw=?,local=?,changed=?,rev=rev+1,seen=0 WHERE id=?',
               (desk.dump(raw),desk.dump(local),desk.now(),key))
@@ -263,6 +290,8 @@ def route(c,cfg,rows,alerts,channel='네이트온'):
         text=row['body']
         incoming=row['side']=='receive'
         is_request=incoming and REQUEST.search(text)
+        if is_request and re.fullmatch(r'(?:네|넵)?[ ,.!]*보고서?(?:는|를|도)?\s*(?:잘\s*)?(?:받았습니다|확인했습니다|확인했어요|감사합니다|수고하셨습니다)[ .!~]*(?:감사합니다[ .!~]*)?',text):
+            continue
         if SKIP.search(text):
             active=None
             continue
@@ -353,7 +382,7 @@ def run():
         with desk.connection(True) as c:
             if config(c)!=cfg:
                 return
-            count=route(c,cfg,rows,alerts)
+            count=report_delivery.route(c,cfg,rows,alerts,route)
             if alerts:
                 cfg['since']=max(x[0] for x in alerts)
             cfg['tail']=[m['key'] for m in latest[-7:]]
@@ -361,9 +390,11 @@ def run():
             desk.snapshot(c,'reportCheck',dict(state='확인',changed=count))
     except Exception as error:
         reason=str(error) if type(error) is ValueError and str(error) in {
-            '대화방 확인 필요','네이트온 연결 대기','수신 대기','대화 동기화 대기','대화 확인 필요','이전 대화와 연결 확인 필요'} else '대화 연결 확인 필요'
+            '기기 화면 응답 지연','발신 상태 확인 필요','대화방 확인 필요','네이트온 연결 대기','수신 대기','대화 동기화 대기','대화 확인 필요','이전 대화와 연결 확인 필요'} else '대화 연결 확인 필요'
         with desk.connection(True) as c:
             desk.snapshot(c,'reportCheck',dict(state=reason,changed=0))
+    if report_delivery.enabled(cfg.get('sender')):
+        report_delivery.reconcile()
 
 
 if __name__=='__main__':
