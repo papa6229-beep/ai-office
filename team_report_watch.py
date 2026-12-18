@@ -86,6 +86,51 @@ def matches(text,body):
     return len(prefix)>5 and compact(text).startswith(prefix)
 
 
+def open_inbox(guest,nate,sender):
+    """Read-only fallback for a Compose list without accessible room titles."""
+    try:
+        return nate._open_chat(guest,sender)
+    except ValueError as exc:
+        if str(exc)!='가상기기 화면에서 지정된 방 하나를 확인하지 못했어요.':
+            raise
+    import base64,io,os,subprocess,tempfile
+    from pathlib import Path
+    from PIL import Image
+    tree=guest.tree()
+    if nate._id(tree,nate.NATE+':id/tab_main') is None:
+        raise ValueError('대화방 확인 필요')
+    # Enlarge the title column for Korean OCR. Never guess by position or
+    # substring. In particular the participant list of a group is not a match.
+    frame=Image.open(io.BytesIO(guest.call('exec-out','screencap','-p',binary=True)))
+    w,h=frame.size
+    left,top=w//6,round(h*580/2400)
+    cut=frame.crop((left,top,round(w*700/1080),round(h*2200/2400)))
+    scale=min(2,4000/max(cut.size))
+    with tempfile.TemporaryDirectory(dir=nate.nateon_guest.ROOT) as tmp:
+        path=Path(tmp)/'titles.png'
+        cut.resize(tuple(round(k*scale) for k in cut.size)).save(path)
+        proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-EncodedCommand',
+            base64.b64encode(nate._OCR.encode('utf-16-le')).decode()],
+            env=dict(os.environ,AEMEATH_NATE_OCR_IMAGE=str(path)),capture_output=True,
+            timeout=30,creationflags=nate.nateon_guest.NO_WINDOW,check=True)
+        rows=json.loads(proc.stdout.decode('utf-8-sig'))
+    matches=[r for r in rows if compact(r['text'])==compact(sender) and r['x']/scale<w*.11]
+    if len(matches)!=1:
+        raise ValueError('대화방 확인 필요')
+    r=matches[0]
+    x,y=left+round(r['x']/scale),top+round(r['y']/scale)
+    # Don't tap a row that moved while OCR was running.
+    fresh=Image.open(io.BytesIO(guest.call('exec-out','screencap','-p',binary=True)))
+    area=(left,y-20,left+w//4,y+20)
+    if frame.crop(area).tobytes()!=fresh.crop(area).tobytes():
+        raise ValueError('대화 동기화 대기')
+    guest.call('shell','input','tap',str(x),str(y))
+    def verified(t):
+        header=nate._id(t,nate.NATE+':id/header_title')
+        return t if header is not None and header.get('text')==sender else None
+    return guest.wait(verified,'대화방 확인 필요',seconds=8)
+
+
 def collect(cfg,alerts):
     import nateon_guest as ng
     import nateon_file_send as nate
@@ -100,7 +145,7 @@ def collect(cfg,alerts):
         if header is None or header.get('text')!=sender:
             if not alerts and not cfg.get('waiting'):
                 raise ValueError('수신 대기')
-            tree=nate._open_chat(guest,sender)
+            tree=open_inbox(guest,nate,sender)
         latest=screen(guest,tree,sender)
         if not latest:
             raise ValueError('대화 확인 필요')
@@ -208,7 +253,7 @@ def message(row,when,sender):
                 when=when,key=when+'|'+row['key'],body=row['body'])
 
 
-def route(c,cfg,rows,alerts):
+def route(c,cfg,rows,alerts,channel='네이트온'):
     now=dt.datetime.now(desk.TZ)
     active=cfg.get('active')
     recent=cfg.get('lastRelevant',0)
@@ -221,7 +266,9 @@ def route(c,cfg,rows,alerts):
         if SKIP.search(text):
             active=None
             continue
-        hits=[k for k,words in cfg['topics'].items() if any(compact(w) in compact(text) for w in words)]
+        hits=[k for k,words in cfg['topics'].items() if any(
+            compact(w) in compact(text) and not re.search(r'언제까지|보고가능|알려주세요|부탁드립니다',compact(w))
+            for w in words)]
         if not is_request and len(hits)==1 and FOLLOW.search(text):
             active=hits[0]
             recent=now.timestamp()
@@ -232,8 +279,8 @@ def route(c,cfg,rows,alerts):
                 active=hits[0]
             elif len(hits)>1 or not active or now.timestamp()-recent>3600 or len(text)>220:
                 title=text.splitlines()[0].strip()[:80]
-                active=team_reports.create(c,title,instruction='새 보고 요청 · 내용과 연결 대상 확인',start=now.date().isoformat(),info={'from':'네이트온 · '+cfg['sender']})
-                if len(title)>6:
+                active=team_reports.create(c,title,instruction='새 보고 요청 · 내용과 연결 대상 확인',start=now.date().isoformat(),info={'from':channel+' · '+cfg['sender']})
+                if len(title)>6 and not re.search(r'언제까지|보고가능|알려주세요|부탁드립니다',compact(title)):
                     cfg['topics'][active]=[title]
         if not active:
             continue
@@ -242,7 +289,9 @@ def route(c,cfg,rows,alerts):
         day=dt.datetime.fromtimestamp(stamp,desk.TZ).date() if stamp else now.date()
         clock=dt.datetime.fromtimestamp(stamp,desk.TZ).strftime('%H:%M') if stamp else row['clock']
         when=day.isoformat()+' '+(clock or now.strftime('%H:%M')+' 확인')
-        groups.setdefault(active,[]).append(message(row,when,cfg['sender']))
+        event=message(row,when,cfg['sender'])
+        event['via']=channel
+        groups.setdefault(active,[]).append(event)
         if not re.search(r'취소|연기|미정|어렵|불가|지난|완료했던',text):
             for line in text.splitlines():
                 if not re.search(r'까지|예정|공유|전달|보고|잡아|취합|가능|정리|제출|하겠',line):
@@ -255,6 +304,34 @@ def route(c,cfg,rows,alerts):
     return sum(put(c,k,ms,scheduled.get(k,[])) for k,ms in groups.items())
 
 
+def collect_hanbiro(cfg):
+    """Only new, named inbound requests in one matching notification room."""
+    with desk.connection() as c:
+        prev=c.execute("SELECT body FROM snapshots WHERE key='reportHanbiro'").fetchone()
+    state=json.loads(prev[0]) if prev else {}
+    since=state.get('since',time.time()) if state.get('sender')==cfg['sender'] else time.time()
+    until=time.time()
+    with closing(sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True,timeout=4)) as c:
+        rooms=c.execute("""SELECT id FROM notification_rooms WHERE source='Hanbiro Talk'
+            AND kind='notification' AND title=?""",(cfg['sender'],)).fetchall()
+        if len(rooms)>1:raise ValueError('한비로 동명 대화 확인 필요')
+        incoming=c.execute("""SELECT posted,body FROM notification_room_messages
+            WHERE room_id=? AND direction='in' AND sender=? AND posted>? AND posted<=?
+            ORDER BY posted,id""",(rooms[0][0],cfg['sender'],since,until)).fetchall() if rooms else []
+    alerts=[(stamp,b) for stamp,b in incoming if b and REQUEST.search(b) and not SKIP.search(b)]
+    batch=[dict(side='receive',body=b,clock='',key=fingerprint('receive',b)) for _,b in alerts]
+    with desk.connection(True) as c:
+        current=config(c)
+        if not current.get('enabled') or current['sender']!=cfg['sender']:return
+        tracker=dict(sender=current['sender'],topics=dict(current['topics']))
+        count=route(c,tracker,batch,alerts,'한비로') if batch else 0
+        if tracker['topics']!=current['topics']:
+            current['topics']=tracker['topics']
+            desk.snapshot(c,'reportWatch',current)
+        desk.snapshot(c,'reportHanbiro',dict(sender=cfg['sender'],since=until,
+                      state='알림 확인' if rooms else '지정 대화 수신 대기',changed=count))
+
+
 def run():
     if not desk.DATABASE.exists():
         return
@@ -262,6 +339,14 @@ def run():
         cfg=config(c)
     if not cfg.get('enabled'):
         return
+    try:
+        collect_hanbiro(cfg)
+        with desk.connection() as c:cfg=config(c)
+    except (ValueError,sqlite3.Error):
+        with desk.connection(True) as c:
+            r=c.execute("SELECT body FROM snapshots WHERE key='reportHanbiro'").fetchone()
+            previous=json.loads(r[0]) if r else {}
+            desk.snapshot(c,'reportHanbiro',dict(previous,state='대화 확인 필요',changed=0))
     try:
         alerts=notifications(cfg['sender'],cfg['since'])
         rows,latest=collect(cfg,alerts)

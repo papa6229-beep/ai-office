@@ -134,6 +134,8 @@ def import_company(data):
             item['state'] = '완료' if item['group']=='done' else '미배정'
             incoming[key] = item
         count = merge(c, '업무총괄', incoming)
+        import report_ai
+        report_ai.sync_inbox(c)
         unavailable=[]
         for key,label in (('orders','매출'),('yearly','연도별 추이'),('budget','지출')):
             if data.get(key):
@@ -362,6 +364,14 @@ def clean(value, limit=160):
 
 def edit(c,data):
     op=data.get('op')
+    if op in ('reportImport','reportLink'):
+        import report_ai
+        if op=='reportImport':return report_ai.import_item(c,data)
+        item=detail(c,data['id'])
+        if item['rev']!=data['rev']:raise ValueError('최신 원문을 확인하세요.')
+        report_ai.link_source(c,item,data['sourceId'])
+        report_ai.sync_inbox(c)
+        return dict(id=item['id'])
     if op=='people':
         team=data.get('team')
         if team not in TEAMS[:2]:
@@ -449,14 +459,21 @@ def edit(c,data):
     return dict(id=key,rev=item['rev']+1)
 
 
+class OfficeUnavailable(Exception):
+    """The Office connection failed before a command was issued."""
+
+
 def office_chat(data):
     # Only user-submitted chat text, never source data or implicit broadcasts.
     message=clean(data['message'],6000)
     if not message:
         raise ValueError('메시지를 입력하세요.')
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(OFFICE+'/api/work/jobs',timeout=8) as resp:
-        token=json.load(resp)['action_token']
+    try:
+        with opener.open(OFFICE+'/api/work/jobs',timeout=8) as resp:
+            token=json.load(resp)['action_token']
+    except (OSError,ValueError,KeyError) as exc:
+        raise OfficeUnavailable() from exc
     payload=dict(token=token,request_id=data['request_id'],message=message)
     req=urllib.request.Request(OFFICE+'/api/work/command',dump(payload).encode(),
                                {'Content-Type':'application/json','Origin':OFFICE})
@@ -559,6 +576,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send((ROOT/name).read_bytes(),mime={'.js':'text/javascript','.html':'text/html','.css':'text/css'}[Path(name).suffix]+'; charset=utf-8')
         if url.path=='/data':
             return self.send(dict(overview(),token=TOKEN))
+        if url.path=='/report-ai':
+            import report_ai
+            try:return self.send(report_ai.status(urllib.parse.parse_qs(url.query)['id'][0]))
+            except (KeyError,ValueError,IndexError):
+                return self.send(dict(error='선택한 보고서를 확인하세요.'),400)
         if url.path=='/item':
             with connection() as c:
                 try:
@@ -580,7 +602,11 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(length))
             if not office_security.action_authorized(data,TOKEN):
                 return self.send({},403)
-            result=sync() if data.get('op')=='sync' else apply(data,web=True)
+            if data.get('op')=='reportAI':
+                import report_ai
+                result=report_ai.start(data)
+            else:
+                result=sync() if data.get('op')=='sync' else apply(data,web=True)
         except (ValueError,TypeError,KeyError,IndexError,AttributeError) as exc:
             msg=str(exc) if isinstance(exc,ValueError) and re.match('[가-힣]',str(exc)) else '입력 항목을 확인하세요.'
             return self.send(dict(error=msg),400)

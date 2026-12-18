@@ -26,7 +26,8 @@ async function load(id,text='',key=''){
  busy=true;$('app').inert=true;$('cases').disabled=true;$('save').disabled=true;
  try{
   data=await post('open',{id,text,key});d=data.draft;dirty=false;idx=tab=0;track='';filter='전체';
-  history.replaceState(null,'','#'+encodeURIComponent(data.id));
+  if(key)tab=2;
+  history.replaceState(null,'','#'+encodeURIComponent(data.id)+(key?'/'+data.key:''));
   $('cases').innerHTML=data.cases.map(c=>`<option value="${e(c.id)}" ${c.id===data.id?'selected':''}>${e(c.title)}</option>`).join('');
   $('status').textContent=data.rev?'저장본 · '+data.rev+'차':'자동 작성 · 저장 전';
   $('source').close();$('app').hidden=false;evData=null;draw();readEvidence();
@@ -111,6 +112,7 @@ function report(){
  for(const x of list){
   if(x.group!==prev)body.push('■ '+x.group);
   prev=x.group;
+  if(x.request.trim()!==x.group.trim())body.push('요청　'+x.request);
   body.push(x.answer.trim()||'[답변 미작성] '+x.request);
   if(ref(x))body.push('근거　기존 제출본 '+ref(x).loc);
   for(const f of x.evidence||[]){
@@ -129,7 +131,7 @@ function preview(){
  const intro=track&&track.includes('별도')?'brief':'intro';
  return `<div class="split"><aside><h3>초안 편집</h3><label>보고 제목<input data-main="title" value="${e(d.title)}"></label><label>보고 요지<textarea rows="6" data-main="${intro}">${e(d[intro])}</textarea></label><label>마무리<textarea rows="4" data-main="close">${e(d.close)}</textarea></label>
  <p>항목별 답변은 요청 대조에서 수정합니다. 자료 대기 표시는 Word 파일에도 남습니다.</p>${button('tab0','항목 수정')} ${button('tab3','제출 전 검토')}</aside>
- <article><div class="line"><b>미리보기 · ${scope().length}건</b><div>${button('copy','전체 복사')} ${button('word','Word 초안 받기','primary')}</div></div><div id="paper">${paper()}</div></article></div>`;
+ <article><div class="line"><b>미리보기 · ${scope().length}건</b><div>${button('copy','전체 복사')} ${button('html','웹 초안 받기')} ${button('word','Word 초안 받기','primary')}</div></div><div id="paper">${paper()}</div></article></div>`;
 }
 function paper(){
  const a=report();
@@ -199,6 +201,10 @@ document.addEventListener('click',async ev=>{
   if(act.startsWith('letter')||act==='copy'){
    const a=report();await navigator.clipboard.writeText(act==='copy'?a.title+'\n\n'+a.body:requests()[n].body);return notify('복사했습니다.');
   }
+  if(act==='html'){
+   const html='<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+e(d.title)+'</title><style>body{max-width:850px;margin:auto;padding:4vw;font:17px/1.8 system-ui;color:#19324b;overflow-wrap:anywhere}h3{border-top:2px solid #177463;padding-top:1em;margin-top:2em}p{white-space:pre-wrap}.cite{color:#426080;font-size:14px}.wait{background:#fff3dc;padding:1em}</style><body>'+paper()+'</body></html>';
+   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));a.download='초안_'+d.title.replace(/[\\/:*?"<>|]/g,'_').slice(0,90)+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);return;
+  }
   if(act==='word'){
    const a=report(),url=URL.createObjectURL(await post('word',a)),link=document.createElement('a');
    link.href=url;link.download='초안_'+a.title.replace(/[\\/:*?"<>|]/g,'_').slice(0,90)+'.docx';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);return;
@@ -230,7 +236,7 @@ document.addEventListener('click',async ev=>{
 });
 $('save').onclick=save;
 window.addEventListener('beforeunload',ev=>{if(dirty){ev.preventDefault();ev.returnValue=''}});
-fetch('/session').then(r=>r.json()).then(x=>{token=x.token;load(decodeURIComponent(location.hash.slice(1)))}).catch(()=>{$('status').textContent='연결을 확인해 주세요.'});
+fetch('/session').then(r=>r.json()).then(x=>{token=x.token;const [id,key]=location.hash.slice(1).split('/');load(decodeURIComponent(id),'',key||'')}).catch(()=>{$('status').textContent='연결을 확인해 주세요.'});
 
 // Each citation freezes its source, period, formula and value for the saved draft.
 let evData=null,evLoading=false,evSource='',evError='',evSeq=0;

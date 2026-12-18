@@ -357,15 +357,64 @@ function reportPlan(t){
     <i>${done?'✓ 확인':'□ 확인'}</i></button>`;
  }).join('')+'</div>';
 }
+let reportTeam='전체',aiTimer,aiJob='',aiSending=false;
+const reportTeams=['전체','웹디자인','마케팅','공동'];
+function teamMatch(t){return reportTeam==='전체'||t.team===reportTeam||(reportTeam!=='공동'&&t.team==='공동')}
+function reportInboxBar(){
+ const items=(src('reportInbox')?.items||[]).filter(teamMatch);
+ return '<div class="aiBar"><div class="switch">'+reportTeams.map(k=>btn('docTeam',k,k,reportTeam===k?'on':'')).join('')+'</div>'+
+ btn('docInbox','업무총괄 피드백 '+items.length+'건 보기')+'</div>';
+}
+function aiOpen(t,key=''){
+ location.assign('http://127.0.0.1:8776/#'+encodeURIComponent(t.id)+(key?'/'+encodeURIComponent(key):''));
+}
+async function aiPanel(t){
+ clearTimeout(aiTimer);
+ const el=$('aiPanel');
+ if(!el||docKey!==t.id)return;
+ try{
+  const a=await api('/report-ai?id='+encodeURIComponent(t.id));
+  if($('aiPanel')!==el||docKey!==t.id)return;
+  const j=a.job, busy=a.busy||aiSending;
+  aiJob=j?.id||'';
+  const source=a.source?'업무총괄 '+a.source.round+'차 피드백 · '+a.source.date.slice(0,10):'보고 요청 · 대화';
+  const some=!!a.latest;
+  el.innerHTML='<div class="aiLine"><b>'+esc(source)+'　·　'+fmt(a.count)+'개 항목</b>'+btn('docSource','원문 연결',t.id,'flat')+'</div>'+
+   '<p>'+esc(a.preview||'지시 원문을 보완 요청에 추가하세요.')+'</p>'+
+   (a.full?'<details class="docSources"><summary>작성 기준 원문 전체 보기</summary><p class="block">'+esc(a.full)+'</p></details>':'')+
+   (a.changed?'<b class="aiAlert">작성 요청 후 원문 또는 보고 정보가 바뀌었습니다.</b>':'')+
+   '<div class="docActs">'+(busy?'<strong role="status">'+esc(j?.state||'접수 중')+' · 오피스에서 진행 상황 확인</strong>':
+    (a.ready?btn('docAI','✦ AI 보고서 작성','draft','primary'):'')+
+    (some&&a.ready?btn('docAI','자료 반영·보완','revise')+btn('docAI','회장 관점 검토','review'):''))+
+   (some?btn('docPreview',a.previousDraft?'이전 초안 열기':'저장 초안 열기',a.latest,'primary'):'')+btn('docWrite','직접 작성 · 요청 대조',t.id)+'</div>'+
+   (j?'<div class="aiResult"><b>'+esc(j.state)+' · '+stamp(j.updated)+'</b>'+
+   (j.saved?'　'+fmt(j.count)+'항목 · 근거 '+fmt(j.cited)+' · 확인 대기 '+fmt(j.pending):'')+
+   (j.review?'<details><summary>검토 의견 보기</summary><p class="block">'+esc(j.review)+'</p></details>':'')+
+   (['처리 확인 필요','저장 미확인'].includes(j.state)?'<p>저장 완료를 확인하지 못했습니다. 오피스 대화에서 해당 요청을 확인하세요. 자동 재전송하지 않습니다.</p>':'')+'</div>':'')+
+   '<small>버튼을 누르면 에이메스가 관련 자료를 조사합니다. 초안만 저장하며 발송하지 않습니다.</small>';
+  if(a.busy)aiTimer=setTimeout(()=>aiPanel(t),5000);
+ }catch(err){if(el===$('aiPanel'))el.innerHTML='<p>'+esc(err.message)+'</p>'+btn('docWrite','직접 작성 · 요청 대조',t.id)}
+}
+async function sendAI(t,mode){
+ if(aiSending)return;
+ aiSending=true;
+ clearTimeout(aiTimer);
+ const el=$('aiPanel');
+ if(el)el.innerHTML='<strong role="status">오피스에 작성 요청을 접수하고 있습니다.</strong>';
+ try{await api('/action',{op:'reportAI',id:t.id,rev:t.rev,mode,previous:aiJob})}
+ catch(e){tell(e.message)}
+ finally{aiSending=false;if(docItem)aiPanel(docItem)}
+}
 function reportDesk(){
  const check=B.meta.reportCheck;
  const status=check?'네이트온 · '+stamp(check.at)+' '+check.data.state+(check.data.changed?' · 대화 '+check.data.changed+'건 반영':''):'요청과 보완사항을 주제별로 확인합니다.';
- view.innerHTML=title('보고서 관리',status,btn('docNew','＋ 보고 요청 추가','','primary'))+
+ const han=src('reportHanbiro');
+ view.innerHTML=title('보고서 관리',status+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+reportInboxBar()+
  `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div class="switch">${['진행','지난 기록','전체'].map(k=>btn('docFilter',k,k,k===docFilter?'on':'')).join('')}</div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
  docRows();
 }
 function docRows(){
- const rows=B.documents.filter(t=>docFilter==='전체'||docPast(t)===(docFilter==='지난 기록')).filter(t=>(t.title+' '+t.instruction+' '+(t.raw.reportPreview||'')).toLowerCase().includes(docTerm.trim().toLowerCase())).sort((a,b)=>b.changed.localeCompare(a.changed)||b.start.localeCompare(a.start));
+ const rows=B.documents.filter(teamMatch).filter(t=>docFilter==='전체'||docPast(t)===(docFilter==='지난 기록')).filter(t=>(t.title+' '+t.instruction+' '+(t.raw.reportPreview||'')).toLowerCase().includes(docTerm.trim().toLowerCase())).sort((a,b)=>b.changed.localeCompare(a.changed)||b.start.localeCompare(a.start));
  if(!rows.some(t=>t.id===docKey))docKey=rows[0]?.id||'';
  $('docRows').innerHTML=rows.map(t=>`<button data-do="docOpen" data-id="${esc(t.id)}" class="docRow ${docKey===t.id?'chosen':''}"><span>${tag(docStates[t.state],t.state==='검토 중'?'wd':docPast(t)?'':'mk')}<small>${docDate(t.start||t.raw.ordered_at)}</small></span><b>${esc(t.title)}</b><small>${esc(t.raw.reportPreview||(t.due?'기한 '+t.due:t.instruction))}</small></button>`).join('')||empty('해당하는 보고서가 없습니다.');
  const seq=++docSeq;
@@ -384,8 +433,8 @@ function docBody(t){
  const notes=t.history.filter(h=>!h.fileId&&h.kind!=='업무 등록'&&h.author!=='보고 일정');
  const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
  const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
- $('docBody').innerHTML=box(t.title,`<div class="docMeta">${tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):t.raw.reportPlan?.length?'일정별 관리':'확정 기한 없음'}</small></div>
- <div class="docActs">${btn('docWrite','보고서 작성 · 요청 대조',t.id,'primary')}</div>
+ $('docBody').innerHTML=box(t.title,`<div class="docMeta">${teamTag(t.team)+tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):t.raw.reportPlan?.length?'일정별 관리':'확정 기한 없음'}</small></div>
+ <div id="aiPanel" aria-live="polite">작성 상태를 확인하고 있습니다.</div>
  <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
  ${info.brief?'<p class="dim">'+esc(info.brief)+'</p>':''}
  ${reportPlan(t)}
@@ -393,17 +442,34 @@ function docBody(t){
  ${extra?`<div class="docFeedback"><strong>최근 보완 요청</strong><p class="block">${esc(extra.text)}</p></div>`:''}
  ${info.points?.length?`<ul class="docPoints">${info.points.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:''}
  ${requests.length?`<details class="docSources"><summary>요청 원문과 후속 대화 · ${requests.length}건</summary>${requests.map(r=>`<article><small>${esc(r.label)}　${esc(r.when)}</small><p class="block">${esc(r.body)}</p></article>`).join('')}</details>`:''}
- <div class="docActs">${btn('docFile',files.length?'최종본 교체':'＋ 최종본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','진행 상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
+ <div class="docActs">${btn('docFile',files.length?'최종본 교체':'＋ 최종본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','담당 팀·상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
  box('전달한 최종본',finalFile||'<p class="dim">전달한 파일이 확인되면 최종본 한 개만 등록합니다.</p>')+
  (timeline?box('진행 이력',timeline):'');
+ aiPanel(t);
 }
 async function docAction(op,id){
- if(op==='docCalendar'){if(panel.open)panel.close();docFilter='전체';docTerm='';docKey=id;section=7;render();window.scrollTo(0,0);return}
+ if(op==='docTeam'){reportTeam=id;reportDesk();return}
+ if(op==='docInbox'){
+  const list=(src('reportInbox')?.items||[]).filter(teamMatch);
+  return popup('업무총괄 피드백', '<p class="dim">아직 연결되지 않은 진행 업무입니다. 같은 주제의 보고서가 있다면 해당 건에서 원문 연결을 사용하세요.</p>'+
+   (list.map(s=>'<div class="aiLine"><span>'+teamTag(s.team)+' '+esc(s.title)+'<small>'+esc(s.date.slice(0,10))+' · '+fmt(s.round)+'차</small></span>'+btn('docImport','보고 요청으로 추가',s.id)+'</div>').join('')||empty('새로 연결할 피드백이 없습니다.')));
+ }
+ if(op==='docImport'){
+  const r=await api('/action',{op:'reportImport',sourceId:id});
+  docKey=r.id;reportTeam=docFilter='전체';docTerm='';panel.close();await load();return
+ }
+ if(op==='docCalendar'){if(panel.open)panel.close();reportTeam=docFilter='전체';docTerm='';docKey=id;section=7;render();window.scrollTo(0,0);return}
  if(op==='docFilter'){docFilter=id;reportDesk();return}
  if(op==='docOpen'){docKey=id;docRows();return}
  const t=docItem;
- if(op==='docNew')return popup('보고 요청 추가',`<form class="stack" id="docCreate"><label>보고서 제목${input('title','','','text','required maxlength="240"')}</label><label>요청 내용<textarea required name="instruction" maxlength="8000"></textarea></label><label>확정 기한 (선택)${input('due','','','date')}</label><button class="primary">추가</button></form>`);
+ if(op==='docNew')return popup('보고 요청 추가',`<form class="stack" id="docCreate"><label>담당 팀<select name="team">${option(B.teams,reportTeam==='전체'?'공동':reportTeam)}</select></label><label>보고서 제목${input('title','','','text','required maxlength="240"')}</label><label>요청 내용<textarea required name="instruction" maxlength="8000"></textarea></label><label>확정 기한 (선택)${input('due','','','date')}</label><button class="primary">추가</button></form>`);
  if(!t||t.id!==docKey)return;
+ if(op==='docAI')return sendAI(t,id);
+ if(op==='docPreview')return aiOpen(t,id);
+ if(op==='docSource'){
+  const sources=B.tasks.filter(s=>s.source==='업무총괄'&&!s.missing&&s.stageCount);
+  return popup('업무총괄 원문 연결',`<form class="stack" id="docLink" data-id="${esc(t.id)}" data-rev="${t.rev}"><label>최신 피드백을 반영할 업무<select name="sourceId"><option value="">연결 해제 · 대화와 메모 사용</option>${sources.map(s=>'<option value="'+esc(s.id)+'" '+(t.raw.reportSource===s.id?'selected':'')+'>'+esc(s.title)+'</option>').join('')}</select></label><button class="primary">저장</button></form>`)
+ }
  if(op==='docWrite'&&id===t.id){location.assign('http://127.0.0.1:8776/#'+encodeURIComponent(t.id));return}
  if(op==='docStep'){
   const event=t.raw.reportPlan[+id],done=planDone(t,+id);
@@ -414,12 +480,13 @@ async function docAction(op,id){
  let body='';
  if(op==='docFile')body='<label>실제 전달한 최종본 (최대 25MB)<input type="file" name="file" required></label><label>전달 메모<textarea name="text" placeholder="받는 사람, 전달일 등"></textarea></label><small>이미 전달한 파일만 등록하세요. 검토용 파일은 제외합니다. 여기서 발송되지는 않습니다.</small>';
  if(op==='docNote')body='<select name="op" aria-label="기록 종류"><option value="revise">보완 요청</option><option value="note">메모</option></select><textarea name="text" required placeholder="추가 요청이나 결정 사항을 기록하세요."></textarea>';
- if(op==='docEdit')body=`<label>진행 상태<select name="state">${Object.entries(docStates).map(([k,v])=>'<option value="'+k+'" '+(k===t.state?'selected':'')+'>'+v+'</option>').join('')}</select></label><label>확정 기한${input('due',t.due,'','date')}</label><label>핵심 요청 · 다음 할 일<textarea name="instruction" maxlength="8000">${esc(t.instruction)}</textarea></label><small>제출 여부만 기록합니다. 파일을 발송하지 않습니다.</small>`;
+ if(op==='docEdit')body=`<label>담당 팀<select name="team">${option(B.teams,t.team)}</select></label><label>진행 상태<select name="state">${Object.entries(docStates).map(([k,v])=>'<option value="'+k+'" '+(k===t.state?'selected':'')+'>'+v+'</option>').join('')}</select></label><label>확정 기한${input('due',t.due,'','date')}</label><label>핵심 요청 · 다음 할 일<textarea name="instruction" maxlength="8000">${esc(t.instruction)}</textarea></label><small>제출 여부만 기록합니다. 파일을 발송하지 않습니다.</small>`;
  popup(t.title,`<form class="stack" id="${op}" data-id="${t.id}" data-rev="${t.rev}">${body}<button class="primary">저장</button></form>`);
 }
 async function saveDoc(f,vals){
  const data={id:f.dataset.id,rev:+f.dataset.rev,...vals};
- if(f.id==='docCreate')Object.assign(data,{op:'create',team:'공동',priority:'보고관리',start:B.today});
+ if(f.id==='docCreate')Object.assign(data,{op:'create',priority:'보고관리',start:B.today});
+ if(f.id==='docLink')data.op='reportLink';
  if(f.id==='docEdit')data.op='assign';
  if(f.id==='docFile'){
   const file=vals.file;
@@ -431,7 +498,7 @@ async function saveDoc(f,vals){
   data.file={name:file.name,data:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(file)})};
  }
  const r=await api('/action',data);
- docKey=r.id;docFilter='전체';docTerm='';panel.close();await load();
+ docKey=r.id;reportTeam=docFilter='전체';docTerm='';panel.close();await load();
  tell(f.id==='docFile'&&r.rev<=data.rev?'같은 파일이 이미 등록되어 있습니다.':'보고서 관리에 저장했습니다.');
 }
 view.addEventListener('input',e=>{if(e.target.id==='docSearch'){docTerm=e.target.value;docRows()}});

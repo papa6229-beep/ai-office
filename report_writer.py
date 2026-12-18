@@ -109,7 +109,7 @@ def parts(text):
                 yield group, group
             group, pending = s, True
         elif not re.fullmatch(r'(.{0,28}피드백입니다|감사합니다|안녕하세요)[.!]?',s):
-            item = s.lstrip('-•· ').strip()
+            item = s.lstrip('-•·* ').strip()
             if item:
                 yield group, item
                 pending = False
@@ -243,6 +243,11 @@ def load_case(task, instruction='', key=''):
             raise ValueError('보고서 관리에서 먼저 요청을 등록해 주세요.')
         t = desk.detail(c,task)
         name, data = source_file(c,t)
+        if not instruction and not key and (t['raw'].get('reportSource') or
+                any(h['kind']=='보완 요청' for h in t['history'])):
+            import report_ai
+            try:instruction=report_ai.material(c,t)[1]
+            except ValueError:pass
     refs, warning = extracts(name,data)
     choices = inputs(t)
     default = next((x['text'] for x in choices if len(x['text'])>=55 or
@@ -275,7 +280,7 @@ def load_case(task, instruction='', key=''):
                 plan=t['raw'].get('reportPlan',[]), messages=(t['raw'].get('info') or {}).get('requests',[])[:20])
 
 
-def save(payload):
+def save(payload, *, receipt=None):
     task, key, rev, draft = (payload[k] for k in ('id','key','rev','draft'))
     source, text = payload['source'], payload['text']
     if key != digest((source+'\n'+text).encode()) or not text.strip():
@@ -308,9 +313,13 @@ def save(payload):
                 or not -1 <= row['ref'] < len(bundle['refs'])
                 or not all(isinstance(row[k],str) for k in ('team','track','need','request','group','answer'))):
                 raise ValueError('항목 형식을 확인해 주세요.')
+        if old and receipt:
+            db.execute('CREATE TABLE IF NOT EXISTS before_ai(task TEXT,key TEXT,rev INTEGER,body TEXT,PRIMARY KEY(task,key,rev))')
+            db.execute('INSERT INTO before_ai VALUES (?,?,?,?)',(task,key,rev,old['body']))
         bundle['draft'] = draft
         db.execute("INSERT OR REPLACE INTO drafts VALUES (?,?,?,?,datetime('now','+9 hours'))",
                    (task,key,rev+1,desk.dump(bundle)))
+        if receipt:receipt(db,rev+1)
     return dict(rev=rev+1)
 
 
