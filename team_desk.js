@@ -340,8 +340,9 @@ async function result(id){
  <div>${t.history.filter(h=>h.text||h.link||h.fileId).map(eventHtml).join('')}</div>`)
 }
 const docStates={'미배정':'요청 확인','진행 중':'작성·보완','검토 중':'최종본 등록','보고 대기':'제출 기록','완료':'보고 완료','보류':'지난 기록'};
-let docKey='',docFilter='진행',docTerm='',docItem,docSeq=0;
-const docPast=t=>['완료','보류'].includes(t.state);
+let docKey='',docFilter='전체',docTerm='',docItem,docSeq=0;
+const docGroup=t=>t.state==='보류'?'보관':t.state==='완료'?'완료':'진행';
+const docTabs=['전체','진행','완료','보관'];
 const docFiles=t=>t.history.filter(h=>h.fileId&&h.author==='전달 최종본').slice(0,1);
 const docDate=s=>esc((s||'').slice(0,10).replaceAll('-','.'));
 function planDone(t,i){
@@ -363,7 +364,7 @@ function teamMatch(t){return reportTeam==='전체'||t.team===reportTeam||(report
 function reportInboxBar(){
  const items=(src('reportInbox')?.items||[]).filter(teamMatch);
  return '<div class="aiBar"><div class="switch">'+reportTeams.map(k=>btn('docTeam',k,k,reportTeam===k?'on':'')).join('')+'</div>'+
- btn('docInbox','업무총괄 피드백 '+items.length+'건 보기')+'</div>';
+ '<div class="row reportLinks">'+sentReportList(true)+btn('docInbox','업무총괄 피드백 '+items.length)+'</div></div>';
 }
 function aiOpen(t,key=''){
  location.assign('http://127.0.0.1:8776/#'+encodeURIComponent(t.id)+(key?'/'+encodeURIComponent(key):''));
@@ -379,19 +380,21 @@ async function aiPanel(t){
   aiJob=j?.id||'';
   const source=a.source?'업무총괄 '+a.source.round+'차 피드백 · '+a.source.date.slice(0,10):'보고 요청 · 대화';
   const some=!!a.latest;
-  el.innerHTML='<div class="aiLine"><b>'+esc(source)+'　·　'+fmt(a.count)+'개 항목</b>'+btn('docSource','원문 연결',t.id,'flat')+'</div>'+
-   '<p>'+esc(a.preview||'지시 원문을 보완 요청에 추가하세요.')+'</p>'+
-   (a.full?'<details class="docSources"><summary>작성 기준 원문 전체 보기</summary><p class="block">'+esc(a.full)+'</p></details>':'')+
-   (a.changed?'<b class="aiAlert">작성 요청 후 원문 또는 보고 정보가 바뀌었습니다.</b>':'')+
-   '<div class="docActs">'+(busy?'<strong role="status">'+esc(j?.state||'접수 중')+' · 오피스에서 진행 상황 확인</strong>':
-    (a.ready?btn('docAI','✦ AI 보고서 작성','draft','primary'):'')+
-    (some&&a.ready?btn('docAI','자료 반영·보완','revise')+btn('docAI','회장 관점 검토','review'):''))+
-   (some?btn('docPreview',a.previousDraft?'이전 초안 열기':'저장 초안 열기',a.latest,'primary'):'')+btn('docWrite','직접 작성 · 요청 대조',t.id)+'</div>'+
-   (j?'<div class="aiResult"><b>'+esc(j.state)+' · '+stamp(j.updated)+'</b>'+
-   (j.saved?'　'+fmt(j.count)+'항목 · 근거 '+fmt(j.cited)+' · 확인 대기 '+fmt(j.pending):'')+
-   (j.review?'<details><summary>검토 의견 보기</summary><p class="block">'+esc(j.review)+'</p></details>':'')+
-   (['처리 확인 필요','저장 미확인'].includes(j.state)?'<p>저장 완료를 확인하지 못했습니다. 오피스 대화에서 해당 요청을 확인하세요. 자동 재전송하지 않습니다.</p>':'')+'</div>':'')+
-   '<small>버튼을 누르면 에이메스가 관련 자료를 조사합니다. 초안만 저장하며 발송하지 않습니다.</small>';
+  const main=busy?'<strong role="status">'+esc(j?.state||'접수 중')+'</strong>':
+   a.ready?btn('docAI','✦ AI 보고서 작성','draft','primary'):btn('docSource','원문 연결',t.id);
+  const tools=(some&&a.ready&&!busy?btn('docAI','자료 반영·보완','revise')+btn('docAI','회장 관점 검토','review'):'')+
+   btn('docWrite','직접 작성 · 요청 대조',t.id)+btn('docSource','원문 연결',t.id);
+  const open=el.querySelector('details[open]')?' open':'';
+  el.innerHTML='<div class="compactActions">'+main+
+   (some?btn('docPreview',a.previousDraft?'이전 초안':'초안 열기',a.latest):'')+
+   '<details class="writeOptions"'+open+'><summary>작성 옵션</summary><div class="docActs">'+tools+'</div>'+
+   '<small>'+esc(source)+' · '+fmt(a.count)+'개 항목 · 초안만 저장합니다.</small>'+
+   (a.full?'<details class="docSources"><summary>작성 기준 원문</summary><p class="block">'+esc(a.full)+'</p></details>':'')+
+   (j?'<p>'+esc(j.state)+' · '+stamp(j.updated)+(j.saved?' · 근거 '+fmt(j.cited)+' · 확인 대기 '+fmt(j.pending):'')+'</p>':'')+
+   '</details></div>'+
+   (a.changed?'<small class="aiAlert">작성 요청 후 보고 정보가 변경되었습니다.</small>':'')+
+   (j?.review?'<details class="docSources"><summary>검토 의견 보기</summary><p class="block">'+esc(j.review)+'</p></details>':'')+
+   (['처리 확인 필요','저장 미확인'].includes(j?.state)?'<p>저장 여부를 오피스 대화에서 확인하세요. 자동 재전송하지 않습니다.</p>':'');
   if(a.busy)aiTimer=setTimeout(()=>aiPanel(t),5000);
  }catch(err){if(el===$('aiPanel'))el.innerHTML='<p>'+esc(err.message)+'</p>'+btn('docWrite','직접 작성 · 요청 대조',t.id)}
 }
@@ -406,7 +409,7 @@ async function sendAI(t,mode){
  finally{aiSending=false;if(docItem)aiPanel(docItem)}
 }
 let showSentHistory=false;
-function sentReportList(){
+function sentReportList(buttonOnly=false){
  const topics=new Map(B.documents.filter(teamMatch).map(t=>[t.id,t]));
  const all=(B.sentReports||[]).filter(s=>topics.has(s.id));
  if(!all.length)return '';
@@ -414,6 +417,7 @@ function sentReportList(){
  monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
  const start=monday.toISOString().slice(0,10);
  const week=all.filter(s=>s.day>=start&&s.day<=B.today&&s.dated);
+ if(buttonOnly)return btn('docSentOpen',week.length?'이번 주 보낸 보고서 '+week.length+'건':'보낸 보고서 '+all.length+'건','','sentShortcut');
  const expanded=showSentHistory||!week.length;
  const rows=expanded?all:week;
  const toggle=week.length&&all.length>week.length?btn('docSent',expanded?'이번 주만 보기':'전체 '+all.length+'건 보기','','flat'):'';
@@ -429,6 +433,7 @@ function sentReportList(){
   }).join('')+'</div></section>';
 }
 function reportDesk(){
+ clearTimeout(aiTimer);
  const check=B.meta.reportCheck;
  const status=check?'네이트온 · '+stamp(check.at)+' '+check.data.state+(check.data.changed?' · 대화 '+check.data.changed+'건 반영':''):'요청과 보완사항을 주제별로 확인합니다.';
  const han=src('reportHanbiro');
@@ -437,51 +442,87 @@ function reportDesk(){
  const receipt=deliveries.length?'<details class="docSources"><summary>네이트온 자동 정리 · '+(pending.length?'확인 필요 '+pending.length+'건':'최근 전달 내역')+'</summary>'+
   deliveries.map(x=>'<div class="aiLine"><span>'+esc(x.day)+' '+esc(x.clock)+'　'+esc(x.title)+'</span>'+tag(x.state,x.state==='보관 완료'?'ok':'mk')+(x.task?btn('docCalendar','보고서 열기',x.task):'')+'</div>').join('')+'</details>':'';
  const auto=src('reportWatch')?.enabled&&src('reportDelivery')?.enabled?'　·　파일·웹 링크 자동 정리 켜짐':'';
- view.innerHTML=title('보고서 관리',status+auto+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+receipt+reportInboxBar()+sentReportList()+
- `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div class="switch">${['진행','지난 기록','전체'].map(k=>btn('docFilter',k,k,k===docFilter?'on':'')).join('')}</div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
+ view.innerHTML=title('보고서 관리',status+auto+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+receipt+reportInboxBar()+
+ `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div id="docTabs" class="switch" aria-label="보고서 상태"></div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
  docRows();
 }
 function docRows(){
- const rows=B.documents.filter(teamMatch).filter(t=>docFilter==='전체'||docPast(t)===(docFilter==='지난 기록')).filter(t=>(t.title+' '+t.instruction+' '+(t.raw.reportPreview||'')).toLowerCase().includes(docTerm.trim().toLowerCase())).sort((a,b)=>b.changed.localeCompare(a.changed)||b.start.localeCompare(a.start));
+ const needle=docTerm.trim().toLowerCase();
+ const sent=new Map();
+ for(const h of B.sentReports||[])if(!sent.has(h.id))sent.set(h.id,h);
+ const list=B.documents.filter(teamMatch).filter(t=>[t.title,t.instruction,t.raw.reportPreview,sent.get(t.id)?.name].join(' ').toLowerCase().includes(needle));
+ const inTab=k=>list.filter(t=>k==='전체'||docGroup(t)===k);
+ $('docTabs').innerHTML=docTabs.map(k=>btn('docFilter',k+' '+inTab(k).length,k,k===docFilter?'on':'')).join('');
+ const date=t=>docGroup(t)==='보관'?(t.start||t.raw.ordered_at||t.changed):
+  (docGroup(t)==='완료'&&sent.get(t.id)?.day||t.raw.reportChanged||t.changed||t.start);
+ const rows=inTab(docFilter).sort((a,b)=>docTabs.indexOf(docGroup(a))-docTabs.indexOf(docGroup(b))||date(b).localeCompare(date(a)));
  if(!rows.some(t=>t.id===docKey))docKey=rows[0]?.id||'';
- $('docRows').innerHTML=rows.map(t=>`<button data-do="docOpen" data-id="${esc(t.id)}" class="docRow ${docKey===t.id?'chosen':''}"><span>${tag(docStates[t.state],t.state==='검토 중'?'wd':docPast(t)?'':'mk')}<small>${docDate(t.start||t.raw.ordered_at)}</small></span><b>${esc(t.title)}</b><small>${esc(t.raw.reportPreview||(t.due?'기한 '+t.due:t.instruction))}</small></button>`).join('')||empty('해당하는 보고서가 없습니다.');
+ $('docRows').innerHTML=rows.map(t=>{
+  const group=docGroup(t),selected=docKey===t.id;
+  const label=group==='진행'?(sent.has(t.id)&&t.state==='진행 중'?'보완 중':docStates[t.state]):group;
+  return '<button data-do="docOpen" data-id="'+esc(t.id)+'" aria-pressed="'+selected+'" class="docRow '+(selected?'chosen':'')+'">'+
+   tag(label,group==='진행'?'wd':group==='완료'?'ok':'')+'<b>'+esc(t.title)+'</b><small>'+mmdd(date(t))+'</small></button>';
+ }).join('')||empty('해당하는 보고서가 없습니다.');
  const seq=++docSeq;
  docItem=null;
  if(!docKey){$('docBody').innerHTML=empty('보고서를 선택하거나 새 요청을 추가하세요.');return}
  $('docBody').innerHTML=empty('요청과 최종본을 불러오는 중입니다.');
- api('/item?id='+encodeURIComponent(docKey)).then(t=>{
+ const linked=rows.find(t=>t.id===docKey)?.raw.reportSource;
+ const fetchItem=id=>api('/item?id='+encodeURIComponent(id));
+ Promise.all([fetchItem(docKey),linked?fetchItem(linked).catch(()=>null):null]).then(([t,source])=>{
   if(seq!==docSeq||section!==7||t.id!==docKey)return;
-  docItem=t;docBody(t);
+  docItem=t;docBody(t,source?.id===t.raw.reportSource?source:null);
  }).catch(()=>{if(seq===docSeq&&$('docBody'))$('docBody').innerHTML=empty('상세 내용을 읽지 못했습니다.')});
 }
-function docBody(t){
- const info=t.raw.info||{},files=docFiles(t),requests=info.requests||[];
+function reportFold(label,preview,html,kind='',time=''){
+ return '<details class="roundRow '+kind+'"><summary><strong>'+esc(label)+'</strong><span>'+esc((preview||'').replace(/\s+/g,' ').trim())+'</span>'+
+  (time?'<time>'+stamp(time)+'</time>':'')+'</summary><div class="roundText">'+html+'</div></details>';
+}
+function reportRounds(t,source){
+ const info=source?.raw.info||{},local=t.raw.info||{};
+ const stages=[...(info.stages||[])].sort((a,b)=>(a.created_at||'').localeCompare(b.created_at||'')||Number(a.id)-Number(b.id));
+ const body=text=>'<p class="block">'+esc(text)+'</p>';
+ const request=t.instruction||info.detail;
+ const plan=[info.summary,info.plan,local.brief,...(local.points||[])].filter(Boolean).join('\n\n');
+ const rows=stages.map(s=>reportFold((s.kind==='feedback'?'피드백 ':'보고 ')+s.round+'차',s.content,
+  '<small>'+esc(s.created_at)+'　'+esc(s.created_by)+'</small>'+body(s.content),s.kind==='feedback'?'reply':'submitted',s.created_at));
+ const earlier=rows.length>8?rows.splice(0,rows.length-6):[];
+ return (request?reportFold('지시사항',request,body(request)+(info.detail&&t.instruction&&info.detail!==t.instruction?'<small>업무총괄 최초 지시</small>'+body(info.detail):'')):'')+
+  (plan?reportFold('업무 요약',plan,body(plan),'plan'):'')+
+  (earlier.length?'<details class="priorRounds"><summary>이전 보고·피드백 '+earlier.length+'건 보기</summary>'+earlier.join('')+'</details>':'')+rows.join('');
+}
+function docBody(t,source){
+ const info=t.raw.info||{},requests=info.requests||[],files=docFiles(t);
  const sent=t.history.find(h=>h.kind==='결과 보고'&&h.author==='전달 최종본'&&(h.fileId||h.link||h.sentName));
  const web=sent&&!sent.fileId&&/^https?:\/\//i.test(sent.link);
- const finalFile=sent?.sentName?`<p class="aiAlert">${esc(sent.text)} · 이전 파일은 최종본으로 표시하지 않습니다.</p>`:web?`<a class="docVersion" href="${esc(sent.link)}" target="_blank" rel="noopener noreferrer"><strong>웹</strong><span><b>전달한 웹 보고서 열기</b><small>${esc(sent.text)}</small></span><i>↗</i></a>`:
- files.map(h=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>최종</strong><span><b>${esc(h.fileName)}</b><small>등록일 ${docDate(h.at)}　${esc(h.text)}</small></span><i>↓</i></a>`).join('');
- const closed=t.state==='완료';
- const latest=requests.filter(r=>r.side).slice(0,4);
- const notes=t.history.filter(h=>!h.fileId&&h.kind!=='업무 등록'&&h.author!=='보고 일정');
- const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
- const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
- $('docBody').innerHTML=box(t.title,`<div class="docMeta">${teamTag(t.team)+tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):t.raw.reportPlan?.length?'일정별 관리':'확정 기한 없음'}</small></div>
- ${closed?finalFile:'<div id="aiPanel" aria-live="polite">작성 상태를 확인하고 있습니다.</div>'}
- ${web&&files.length?`<details class="docSources"><summary>이전 등록 파일 · 참고용</summary><a href="/file/${esc(files[0].fileId)}" download>${esc(files[0].fileName)}</a></details>`:''}
- <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
- ${info.brief?'<p class="dim">'+esc(info.brief)+'</p>':''}
- ${reportPlan(t)}
- ${latest.length?'<div class="docExchange"><b>최근 대화</b>'+latest.reverse().map(r=>'<p><small>'+esc(r.label)+' · '+esc(r.when)+'</small>'+esc(r.body.slice(0,130))+(r.body.length>130?'…':'')+'</p>').join('')+'</div>':''}
- ${extra?`<div class="docFeedback"><strong>최근 보완 요청</strong><p class="block">${esc(extra.text)}</p></div>`:''}
- ${info.points?.length?`<ul class="docPoints">${info.points.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:''}
- ${requests.length?`<details class="docSources"><summary>요청 원문과 후속 대화 · ${requests.length}건</summary>${requests.map(r=>`<article><small>${esc(r.label)}　${esc(r.when)}</small><p class="block">${esc(r.body)}</p></article>`).join('')}</details>`:''}
- <div class="docActs">${btn('docFile',files.length?'최종본 교체':'＋ 최종본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','담당 팀·상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
- (closed?'':box('전달한 최종본',finalFile||'<p class="dim">전달한 파일이 확인되면 최종본 한 개만 등록합니다.</p>'))+
- (timeline?box('진행 이력',timeline):'');
+ const closed=docGroup(t)!=='진행';
+ const download=sent?.sentName?tag('원본 확인','mk'):web?'<a href="'+esc(sent.link)+'" target="_blank" rel="noopener noreferrer">웹 보고서 ↗</a>':
+  files.length?'<a href="/file/'+esc(files[0].fileId)+'" download title="'+esc(files[0].fileName)+'">제출본 ↓</a>':'';
+ const logs=t.history.filter(h=>h.kind!=='업무 등록'&&h.author!=='보고 일정');
+ const manage=btn('docFile',files.length?'최종본 교체':'최종본 등록')+btn('docNote','보완 요청·메모')+btn('docEdit','담당 팀·상태·기한')+
+  (closed?btn('docSource','원문 연결',t.id):'')+btn('docAsk','에이메스에게 요청');
+ const events=t.raw.reportPlan||[];
+ const label=source?stage(source):docStates[t.state];
+ const metadata=[source?.raw.assignee_name||t.owner||info.from,t.due?'기한 '+t.due:''].filter(Boolean).join(' · ');
+ const extra=t.state==='진행 중'&&logs.find(h=>h.kind==='보완 요청');
+ $('docBody').innerHTML=box(t.title,
+  '<div class="docMeta">'+teamTag(t.team)+tag(label,'wd')+'<small>'+esc(metadata)+'</small></div>'+
+  (t.raw.reportSource&&!source?'<small class="aiAlert">업무총괄 원문을 불러오지 못했습니다.</small>':'')+
+  (sent?.sentName?'<p class="dim">'+esc(sent.text)+'</p>':'')+
+  (closed?'':'<div id="aiPanel" aria-live="polite">작성 상태 확인 중</div>')+
+  '<div class="roundStack">'+(extra?reportFold('보완 요청',extra.text,eventHtml(extra),'reply',extra.at):'')+reportRounds(t,source)+'</div>'+
+  '<div class="reportExtras">'+
+  (events.length?reportFold('일정 '+events.length+'건',events.find((e,i)=>!planDone(t,i))?.title||'확인 완료',reportPlan(t)):'')+
+  (requests.length?reportFold('대화 '+requests.length+'건',requests[0].body,requests.map(r=>'<article><small>'+esc(r.label)+'　'+esc(r.when)+'</small><p class="block">'+esc(r.body)+'</p></article>').join('')):'')+
+  (logs.length?reportFold('진행 이력',logs.length+'건',logs.map(eventHtml).join('')):'')+
+  '<details class="manageReport"><summary>보고서 관리 옵션</summary><div class="docActs">'+manage+'</div></details></div>',download);
  aiPanel(t);
 }
 async function docAction(op,id){
- if(op==='docSent'){showSentHistory=!showSentHistory;reportDesk();return}
+ if(op==='docSentOpen'||op==='docSent'){
+  showSentHistory=op==='docSent'&&!showSentHistory;
+  return popup('제출 이력',sentReportList())
+ }
  if(op==='docTeam'){reportTeam=id;reportDesk();return}
  if(op==='docInbox'){
   const list=(src('reportInbox')?.items||[]).filter(teamMatch);
@@ -494,7 +535,7 @@ async function docAction(op,id){
  }
  if(op==='docCalendar'){if(panel.open)panel.close();reportTeam=docFilter='전체';docTerm='';docKey=id;section=7;render();window.scrollTo(0,0);return}
  if(op==='docFilter'){docFilter=id;reportDesk();return}
- if(op==='docOpen'){docKey=id;docRows();return}
+ if(op==='docOpen'){docKey=id;docRows();if(innerWidth<=760)$('docBody').scrollIntoView({block:'start'});return}
  const t=docItem;
  if(op==='docNew')return popup('보고 요청 추가',`<form class="stack" id="docCreate"><label>담당 팀<select name="team">${option(B.teams,reportTeam==='전체'?'공동':reportTeam)}</select></label><label>보고서 제목${input('title','','','text','required maxlength="240"')}</label><label>요청 내용<textarea required name="instruction" maxlength="8000"></textarea></label><label>확정 기한 (선택)${input('due','','','date')}</label><button class="primary">추가</button></form>`);
  if(!t||t.id!==docKey)return;
@@ -636,8 +677,8 @@ async function readChanges(timed){
   const overdue=companyDue&&Date.now()-Date.parse(slot+':00+09:00')>600000;
   if(overdue)checkedSlot=slot;
   if(revision(data)!==lastRevision||(timed&&overdue&&(B.meta.company?.at||'')<slot)){
-   const pos=['list','monthGrid','ordersScroll','agendaScroll'].map(k=>[k,document.querySelector('#'+k+',.'+k)?.scrollTop]);
-   const expanded=view.querySelector('.docSources')?.open;
+   const pos=['list','monthGrid','ordersScroll','agendaScroll','docRows'].map(k=>[k,document.querySelector('#'+k+',.'+k)?.scrollTop]);
+   const expanded=view.querySelector('details[open]');
    if(expanded&&section===7)return;
    await load(data);
    for(const [k,y] of pos){const el=document.querySelector('#'+k+',.'+k);if(el&&y)el.scrollTop=y}
@@ -699,7 +740,7 @@ async function action(op,id){
  }
  if(op==='daily'){if(panel.open)panel.close();reportDay=id;section=1;render();window.scrollTo(0,0);return}
  if(op==='leave')return leaveForm(id);
- if(op==='nav'){section=+id;focusId='';render();window.scrollTo(0,0);return}
+ if(op==='nav'){if(+id===7&&section!==7){docFilter=reportTeam='전체';docTerm=''}section=+id;focusId='';render();window.scrollTo(0,0);return}
  if(op==='team'){team=id;focusId='';render();return}
  if(op==='filter'){filter=filter===id?'진행 업무':id;query=owner=focusId='';render();return}
  if(op==='clear'){team='전체';filter='진행 업무';owner=query=focusId='';render();return}
