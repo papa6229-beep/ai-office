@@ -31,6 +31,28 @@ ALLOWED_SOURCE_ALIASES=(
     ('coupang','쿠팡'),
 )
 
+def recent_login_notifications(db, since, *, site):
+    """Read only paired message notifications, without exposing them via the UI API."""
+    if site not in ('song', 'bizhost'):
+        raise ValueError('Unknown login site')
+    skew = 1 if site == 'song' else 15
+    with contextlib.closing(sqlite3.connect(Path(db).resolve().as_uri()+'?mode=ro', uri=True, timeout=3)) as conn:
+        rows = conn.execute("""
+            SELECT id, title, body, received, coalesce(ingested,received)
+            FROM office_notifications
+            WHERE origin='android_direct' AND superseded_by IS NULL
+              AND source COLLATE NOCASE IN ('메시지','메세지','문자','SMS','Messages','Google Messages')
+              AND received>=? AND coalesce(ingested,received)>=?
+            ORDER BY received DESC, coalesce(ingested,received) DESC LIMIT 100
+        """, (since-skew, since)).fetchall()
+    # A company sender is shared by both services. Never reuse a SONG message for BizHost.
+    for row in rows:
+        text = (row[1] or '') + ' ' + (row[2] or '')
+        if site == 'bizhost' and ('[song]' in text.casefold() or '민감한 알림 콘텐츠 숨김' in text):
+            continue
+        yield row
+
+
 def source_allowed(source):
     if not isinstance(source,str):return False
     normalized=unicodedata.normalize('NFKC',source).casefold()

@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import office_security
+import company_overview as site
 
 ROOT = Path(__file__).resolve().parent
 STORE = ROOT / 'local_backups' / 'team-desk'
@@ -158,7 +159,6 @@ def company_sync(space=None, *, scheduled_login=False, check=None):
 
 def _authenticated_company_sync(check):
     """Use the same site-specific login as Office, in one fresh scheduled space."""
-    import company_overview as site
     import ego_report_session
     import ego_workspace
 

@@ -1,10 +1,8 @@
 """On-demand 회사 업무총괄 login. No credentials, SMS bodies or codes in receipts."""
 import argparse
-from contextlib import closing
 import json
 from pathlib import Path
 import re
-import sqlite3
 import time
 
 import ego_report_session
@@ -54,20 +52,13 @@ FILL = r"""code => {
 
 def _message(since):
     """Only a fresh, explicitly site-labelled SMS from the paired phone qualifies."""
-    with closing(sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True, timeout=3)) as conn:
-        rows = conn.execute("""
-            SELECT source, title, body FROM office_notifications
-            WHERE origin='android_direct' AND superseded_by IS NULL
-              AND received>=? AND coalesce(ingested,received)>=?
-            ORDER BY received DESC LIMIT 50""", (since - 1, since)).fetchall()
     codes = set()
     masked = False
-    for source, title, body in rows:
-        if not office_notifications.source_allowed(source) or not re.fullmatch(
-                r'메시지|메세지|문자|SMS|Messages|Google Messages', source, re.I):
-            continue
+    for _, title, body, _, _ in office_notifications.recent_login_notifications(DB, since, site='song'):
         body = body or ''
-        masked |= '민감한 알림 콘텐츠 숨김' in body
+        if '민감한 알림 콘텐츠 숨김' in body:
+            masked = True
+            continue
         # The sender also sends Bizhost challenges. Only [song] identifies this site.
         if '비앤앤컴퍼니' not in re.sub(r'\s+', '', (title or '') + body):
             continue

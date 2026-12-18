@@ -70,10 +70,9 @@ def _login_report(context):
 
 
 def _sms(db, since, used):
+    import office_notifications
     try:
-        with closing(sqlite3.connect('file:'+Path(db).resolve().as_posix()+'?mode=ro',uri=True,timeout=10)) as c:
-            rows = c.execute('SELECT id,title,body,received,coalesce(ingested,received) FROM office_notifications '
-                             'WHERE coalesce(ingested,received)>=? ORDER BY coalesce(ingested,received) DESC LIMIT 100', (since,)).fetchall()
+        rows = list(office_notifications.recent_login_notifications(db, since, site='bizhost'))
     except sqlite3.OperationalError:
         # A standalone screen can still accept a manually supplied current code.
         return None
