@@ -405,6 +405,29 @@ async function sendAI(t,mode){
  catch(e){tell(e.message)}
  finally{aiSending=false;if(docItem)aiPanel(docItem)}
 }
+let showSentHistory=false;
+function sentReportList(){
+ const topics=new Map(B.documents.filter(teamMatch).map(t=>[t.id,t]));
+ const all=(B.sentReports||[]).filter(s=>topics.has(s.id));
+ if(!all.length)return '';
+ const monday=new Date(B.today+'T00:00:00Z');
+ monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+ const start=monday.toISOString().slice(0,10);
+ const week=all.filter(s=>s.day>=start&&s.day<=B.today&&s.dated);
+ const expanded=showSentHistory||!week.length;
+ const rows=expanded?all:week;
+ const toggle=week.length&&all.length>week.length?btn('docSent',expanded?'이번 주만 보기':'전체 '+all.length+'건 보기','','flat'):'';
+ return '<section class="sentList calCard">'+head((expanded?'보낸 보고서':'이번 주 보낸 보고서')+' '+rows.length+'건',toggle)+
+  '<div class="sentGrid">'+rows.map(s=>{
+   const t=topics.get(s.id);
+   const format=s.link?'웹':s.name.split('.').pop().toUpperCase();
+   const action=s.link?'<a href="'+esc(s.link)+'" target="_blank" rel="noopener noreferrer">웹 열기 ↗</a>':
+    s.fileId?'<a href="/file/'+esc(s.fileId)+'" download title="'+esc(s.name)+'">'+esc(format)+' ↓</a>':tag('원본 확인','mk');
+   return '<article><button type="button" data-do="docCalendar" data-id="'+esc(s.id)+'"><small>'+
+    (s.dated?'':'등록 ')+docDate(s.day)+' '+esc(s.clock)+'　'+(t.state==='진행 중'?'보고 완료 · 보완 진행 중':'보고 완료')+
+    '</small><b>'+esc(t.title)+'</b></button>'+action+'</article>';
+  }).join('')+'</div></section>';
+}
 function reportDesk(){
  const check=B.meta.reportCheck;
  const status=check?'네이트온 · '+stamp(check.at)+' '+check.data.state+(check.data.changed?' · 대화 '+check.data.changed+'건 반영':''):'요청과 보완사항을 주제별로 확인합니다.';
@@ -414,7 +437,7 @@ function reportDesk(){
  const receipt=deliveries.length?'<details class="docSources"><summary>네이트온 자동 정리 · '+(pending.length?'확인 필요 '+pending.length+'건':'최근 전달 내역')+'</summary>'+
   deliveries.map(x=>'<div class="aiLine"><span>'+esc(x.day)+' '+esc(x.clock)+'　'+esc(x.title)+'</span>'+tag(x.state,x.state==='보관 완료'?'ok':'mk')+(x.task?btn('docCalendar','보고서 열기',x.task):'')+'</div>').join('')+'</details>':'';
  const auto=src('reportWatch')?.enabled&&src('reportDelivery')?.enabled?'　·　파일·웹 링크 자동 정리 켜짐':'';
- view.innerHTML=title('보고서 관리',status+auto+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+receipt+reportInboxBar()+
+ view.innerHTML=title('보고서 관리',status+auto+(han?'　·　한비로 '+han.state:''),btn('docNew','＋ 보고 요청 추가','','primary'))+receipt+reportInboxBar()+sentReportList()+
  `<div class="docLayout"><div class="docIndex calCard"><div class="docTools"><input type="search" id="docSearch" placeholder="제목 · 요청 내용 검색" aria-label="보고서 검색" value="${esc(docTerm)}"><div class="switch">${['진행','지난 기록','전체'].map(k=>btn('docFilter',k,k,k===docFilter?'on':'')).join('')}</div></div><div id="docRows"></div></div><div id="docBody" class="stack"></div></div>`;
  docRows();
 }
@@ -458,6 +481,7 @@ function docBody(t){
  aiPanel(t);
 }
 async function docAction(op,id){
+ if(op==='docSent'){showSentHistory=!showSentHistory;reportDesk();return}
  if(op==='docTeam'){reportTeam=id;reportDesk();return}
  if(op==='docInbox'){
   const list=(src('reportInbox')?.items||[]).filter(teamMatch);

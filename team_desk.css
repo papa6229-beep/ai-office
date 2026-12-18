@@ -1086,6 +1086,16 @@ nav button:hover,.aux a:hover{background:#30324b}
 .moneyLinks{display:flex;gap:20px;justify-content:flex-end;margin-top:18px}
 .moneyLinks a{color:#455170}
 .docLayout{display:grid;grid-template-columns:minmax(245px,30%) minmax(0,1fr);align-items:start;gap:18px}
+.sentList{padding:16px 20px;margin:0 0 18px}
+.sentList .boxhead{padding:0 0 10px;border:0}
+.sentGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;max-height:320px;overflow:auto}
+.sentGrid article{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line)}
+.sentGrid button{min-width:0;flex:1;display:grid;gap:3px;text-align:left;padding:11px 0;border:0;background:transparent;line-height:1.5}
+.sentGrid button:hover b{text-decoration:underline}
+.sentGrid small{color:#486075;font-weight:500}
+.sentGrid a{border-radius:8px;color:#08604b;background:#dff6ec;font-weight:700;font-size:12px;white-space:nowrap;padding:8px 10px;text-decoration:none}
+.sentGrid a:hover{text-decoration:underline}
+@media(max-width:850px){.sentGrid{grid-template-columns:1fr}.sentList{padding:12px}}
 .docIndex{overflow:hidden}
 .docTools{display:grid;gap:12px;padding:15px}
 .docTools .switch button{flex:1;padding:6px 2px;white-space:nowrap}

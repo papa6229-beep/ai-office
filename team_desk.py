@@ -340,6 +340,41 @@ def detail(c,key):
     return item
 
 
+def sent_reports(c,tasks):
+    """Keep individual submissions visible even when a new request reopens the task."""
+    docs={t['id']:t for t in tasks if t['source']=='직접 등록' and t['priority']=='보고관리'}
+    sent=[]
+    for key,at,payload in c.execute("SELECT task,at,payload FROM history WHERE kind='결과 보고' ORDER BY seq DESC"):
+        if key not in docs:continue
+        h=json.loads(payload)
+        if h.get('author')!='전달 최종본':continue
+        text=h.get('text','')
+        if '동일한 워드본' in text or '참고용 사본' in text:continue
+        link=h.get('link','')
+        if not re.match(r'^https?://',link,re.I):link=''
+        name=h.get('fileName') or h.get('sentName')
+        if not (link or name):continue
+        day,clock,dated=at[:10],'',False
+        # Earlier handoffs used dotted dates. Keep a registration date distinct
+        # from a known send time for items imported later.
+        m=re.search(r'(\d{4})[.-](\d{2})[.-](\d{2})\s+([0-2]\d:[0-5]\d|확인)',text)
+        short=re.search(r'(\d{1,2})월\s*(\d{1,2})일.{0,35}전달',text)
+        try:
+            if m:
+                day=dt.date(*map(int,m.groups()[:3])).isoformat()
+                clock='' if m[4]=='확인' else m[4]
+                dated=True
+            elif short:
+                day=dt.date(int(at[:4]),*map(int,short.groups())).isoformat()
+                dated=True
+        except ValueError:pass
+        row=dict(id=key,day=day,clock=clock,dated=dated,link=link,name=name or '',fileId=h.get('fileId',''))
+        if not row['fileId'] and name and any(x['id']==key and x['name']==name and
+                x['day']==day and x['clock']==clock and x['fileId'] for x in sent):continue
+        sent.append(row)
+    return sorted(sent,key=lambda x:(x['day'],x['clock']),reverse=True)
+
+
 def overview():
     with connection() as c:
         tasks=[]
@@ -354,7 +389,8 @@ def overview():
             "SELECT * FROM snapshots WHERE key NOT LIKE 'design:%' OR key IN (SELECT key FROM snapshots WHERE key LIKE 'design:%' ORDER BY key DESC LIMIT 15)")}
         recent=[dict(id=k,at=a,kind=g,**json.loads(v)) for k,a,g,v in c.execute(
             "SELECT task,at,kind,payload FROM history WHERE kind IN ('결과 보고','보완 요청','검토 완료','업무 배정','메모') ORDER BY seq DESC LIMIT 100")]
-        return dict(tasks=tasks,meta=meta,recent=recent,teams=TEAMS,states=STATES,today=now()[:10],syncing=LOCK.locked())
+        return dict(tasks=tasks,meta=meta,recent=recent,sentReports=sent_reports(c,tasks),
+                    teams=TEAMS,states=STATES,today=now()[:10],syncing=LOCK.locked())
 
 def clean(value, limit=160):
     if not isinstance(value,str) or len(value)>limit or '\x00' in value:
