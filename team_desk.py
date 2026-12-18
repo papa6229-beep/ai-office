@@ -612,6 +612,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send((ROOT/name).read_bytes(),mime={'.js':'text/javascript','.html':'text/html','.css':'text/css'}[Path(name).suffix]+'; charset=utf-8')
         if url.path=='/data':
             return self.send(dict(overview(),token=TOKEN))
+        if url.path=='/core':
+            import team_marketing
+            args=urllib.parse.parse_qs(url.query)
+            try:
+                result=team_marketing.review(STORE,connection,args.get('id',[''])[0],args.get('ref',[''])[0])
+                return self.send(result)
+            except (OSError,KeyError,ValueError):
+                return self.send(dict(error='핵심 업무 자료를 확인해 주세요.'),404)
         if url.path=='/report-ai':
             import report_ai
             try:return self.send(report_ai.status(urllib.parse.parse_qs(url.query)['id'][0]))
