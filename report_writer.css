@@ -66,3 +66,21 @@ dialog::backdrop{background:#171b3066}
 .right{float:right}
 #toast{position:fixed;bottom:30px;left:50%;transform:translateX(-50%);padding:12px 22px;background:var(--navy);color:white;border-radius:8px;z-index:5}
 @media(max-width:800px){.split{grid-template-columns:1fr}header select{max-width:90vw}#list{max-height:32vh}article,aside{padding:16px}nav button{font-size:13px;padding:10px}.bar select{margin:0}.bar{gap:12px}nav{justify-content:space-between}.heading>div{max-width:100%}}
+.sources label{margin-top:0}
+.datepair,.tools,.sourceTabs{display:flex;gap:8px;flex-wrap:wrap}
+.datepair label{min-width:130px;flex:1}
+.datepair input{padding:6px}
+.sourceTabs{margin:22px 0 16px;padding-bottom:15px;border-bottom:1px solid #ddd}
+.sourceTabs button,.tools button{font-size:13px;padding:7px 9px}
+.evnote,.formula{background:#edf6f2;color:#145947;padding:12px;margin:8px 0;border-radius:9px}
+.evnote button{padding:3px 8px;font-size:12px}
+.sourceRow{padding:18px 0;border-bottom:1px solid var(--line)}
+.sourceRow>.line{margin:6px 0;gap:8px}
+.sourceRow strong,.sources a{color:#08664f}
+.sourceRow p,.evnote p,.daylist{max-height:260px;overflow:auto}
+.sourceRow p,.daylist{word-break:normal}
+.daylist p{border-bottom:1px solid var(--line);padding:7px 0}
+.limits summary{font-weight:650}
+.limits p{font-size:13px}
+.limits textarea{margin-top:10px;font-size:13px}
+.limits h3{margin-top:18px}

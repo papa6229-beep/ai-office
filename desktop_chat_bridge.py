@@ -452,13 +452,17 @@ def _envelope(context,attachments,instructions):
     text+='\n첫 진행·최종 답변 첫 줄에 '+tag+'를 붙이세요(화면에서 제거됨). 별도 응답은 desktop_chat_bridge.publish_answer("'+context['request_id']+'", 답변), 진행은 publish_progress로 전달할 수 있습니다.'
     if attachments:
         text+='\n첨부 파일(현재 요청에 연결된 실제 파일):\n'+'\n'.join(attachments)
-        if any(str(path).lower().endswith(('.docx','.doc','.pdf','.pptx','.xlsx','.hwp','.hwpx','.md','.txt')) for path in attachments):
-            try:
-                import team_reports
-                text+=team_reports.guidance(receipt['target'].rsplit('|',1)[-1])
-            except (ImportError, OSError, sqlite3.Error, ValueError):
-                # A private desk may be offline. Never block normal chat uploads.
-                pass
+    import re as report_re
+    goal=context['user_goal']
+    research=bool(report_re.search(r'보고서|보완\s*보고|보고\s*(초안|자료|준비)|[1-9]차\s*보고|보고\s*작성',goal)
+                  and not report_re.fullmatch(r'\s*(일일|AI|주간)\s*(업무)?\s*보고서\s*(작성|등록|처리)(해줘|해|하자)?[. ]*',goal,report_re.I))
+    if research or any(str(path).lower().endswith(('.docx','.doc','.pdf','.pptx','.xlsx','.hwp','.hwpx','.md','.txt')) for path in (attachments or [])):
+        try:
+            import team_reports
+            text+=team_reports.guidance(receipt['target'].rsplit('|',1)[-1],research=research)
+        except (ImportError, OSError, sqlite3.Error, ValueError):
+            # A private desk may be offline. Never block normal chat uploads.
+            pass
     text+=request_boundary.current_notice(context)
     text+=__import__('notion_memory').prompt(context['user_goal'])
     text+='\n\n[현재 실행 목표 재확인]\n'+context['user_goal']+'\n'+tag

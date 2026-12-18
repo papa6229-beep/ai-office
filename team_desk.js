@@ -410,7 +410,7 @@ async function docAction(op,id){
   await api('/action',{op:'note',id:t.id,rev:t.rev,author:'보고 일정',text:'#'+(+id+1)+' '+(done?'확인 취소':'확인 완료')+' · '+event.date+' '+event.title});
   await load();return
  }
- if(op==='docAsk')return chat('팀 업무실 보고서 관리 '+t.id+' 「'+t.title+'」의 요청을 확인하고 '+(docFiles(t).length?'전달한 최종본과 대조해서 이미 답한 내용과 추가로 필요한 내용만 정리해 줘.':'제출할 항목과 먼저 확보해야 하는 자료를 정리해 줘.'));
+ if(op==='docAsk')return chat('팀 업무실 보고서 관리 '+t.id+' 「'+t.title+'」의 요청을 확인하고 '+(docFiles(t).length?'전달한 최종본과 대조해 기보고·보완·신규를 구분해 줘.':'제출할 항목별로 필요한 자료를 정리해 줘.')+' report_evidence.research로 원자료를 확인하고 필요한 일일보고서와 주간회의록, Google Drive·Gmail 및 업무 기록을 대조해 줘. 확인한 근거는 해당 보고서에만 연결하고 기준일·출처·계산식·누락 범위를 알려줘. 발송이나 최종본 교체는 하지 마.');
  let body='';
  if(op==='docFile')body='<label>실제 전달한 최종본 (최대 25MB)<input type="file" name="file" required></label><label>전달 메모<textarea name="text" placeholder="받는 사람, 전달일 등"></textarea></label><small>이미 전달한 파일만 등록하세요. 검토용 파일은 제외합니다. 여기서 발송되지는 않습니다.</small>';
  if(op==='docNote')body='<select name="op" aria-label="기록 종류"><option value="revise">보완 요청</option><option value="note">메모</option></select><textarea name="text" required placeholder="추가 요청이나 결정 사항을 기록하세요."></textarea>';

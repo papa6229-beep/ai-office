@@ -16,6 +16,7 @@ from xml.sax.saxutils import escape
 import office_security
 import team_desk as desk
 import team_reports as reports
+import report_evidence
 
 PORT = 8776
 TOKEN = secrets.token_hex(32)
@@ -298,6 +299,11 @@ def save(payload):
                 raise ValueError('최종본이 바뀌었습니다. 다시 대조해 주세요.')
             bundle = {k:initial[k] for k in ('text','name','refs','source')}
         for row in rows:
+            evidence=row.get('evidence',[])
+            if not isinstance(evidence,list) or len(evidence)>30 or any(
+                not isinstance(f,dict) or not all(isinstance(f.get(k),str)
+                for k in ('id','source','loc','text','kind','formula','day','url')) for f in evidence):
+                raise ValueError('항목별 근거는 30건까지 저장할 수 있습니다.')
             if (row['kind'] not in KINDS or not isinstance(row['ref'],int)
                 or not -1 <= row['ref'] < len(bundle['refs'])
                 or not all(isinstance(row[k],str) for k in ('team','track','need','request','group','answer'))):
@@ -350,6 +356,12 @@ class Handler(desk.Handler):
                 return self.send(dict(error='세션이 변경됐습니다. 초안을 복사한 뒤 다시 열어 주세요.'),403)
             if self.path == '/open':
                 return self.send(load_case(data['id'],data.get('text',''),data.get('key','')))
+            if self.path == '/evidence':
+                out=report_evidence.research(data['id'],data.get('params'),
+                    data.get('refresh',False),data.get('remember',False))
+                requests=[dict(request=s) for s in data.get('requests',[])[:180] if isinstance(s,str)]
+                out['suggestions']=report_evidence.suggestions({'draft':{'rows':requests}},out)
+                return self.send(out)
             if self.path == '/save':
                 return self.send(save(data))
             if self.path == '/word':
