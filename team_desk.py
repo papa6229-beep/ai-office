@@ -187,6 +187,7 @@ def _authenticated_company_sync(check):
                 permitted()
             state=site._login(page,checkpoint,folder)
             requested=(folder/'login.intent').exists()
+            hidden=(folder/'notification-hidden').exists()
             checkpoint()
 
     def end_round(action):
@@ -198,6 +199,8 @@ def _authenticated_company_sync(check):
 
     if state in ('manual_login','manual_sms','challenge'):
         end_round('handOff()')
+        if hidden:
+            raise ValueError(f'업무총괄 문자 알림 내용이 가려졌습니다. Ego 공간 {space}에서 인증해 주세요. 휴대폰 에이메스 연결 앱의 3번 기기 승인 상태도 확인해 주세요.')
         reason='자동완성' if state=='manual_login' else '문자 인증'
         raise ValueError(f'업무총괄 {reason} 확인 필요 · Ego 공간 {space}에서 로그인을 완료해 주세요.')
     if state!='authenticated':

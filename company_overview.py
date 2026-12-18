@@ -76,7 +76,9 @@ def _message(since):
         codes.update(re.findall(r'\[song\][^\d]{0,60}(?<!\d)([0-9]{4})(?!\d)', body, re.I))
     if len(codes) == 1:
         return 'matched', codes.pop()
-    return ('manual_sms' if masked or codes else 'waiting'), None
+    if codes:
+        return 'ambiguous', None
+    return ('masked' if masked else 'waiting'), None
 
 
 def _observe(page, transient, seconds):
@@ -105,13 +107,17 @@ def _login(page, check, folder):
     state = _observe(page, {'ready', 'loading', 'manual_login', 'inspect'}, 10)
     if state != 'challenge':
         return state if state in ('authenticated', 'wrong_origin', 'inspect') else 'check_login'
+    # A hidden or unrelated alert may arrive before the site's own notification.
+    # Keep the original cutoff; never request a replacement code.
+    masked = False
     while time.time() - since < 45:
         page.session.checkpoint()
         state = page.evaluate(STATE)
         if state != 'challenge':
             return state
         outcome, code = _message(since)
-        if outcome == 'manual_sms' and time.time() - since >= 12:
+        masked |= outcome == 'masked'
+        if outcome == 'ambiguous':
             return 'manual_sms'
         if code:
             check()
@@ -125,6 +131,8 @@ def _login(page, check, folder):
             result = _observe(page, {'challenge', 'loading', 'inspect'}, 8)
             return 'check_challenge' if result == 'challenge' else result
         time.sleep(.6)
+    if masked:
+        (folder / 'notification-hidden').touch()
     return 'manual_sms'
 
 
@@ -161,6 +169,8 @@ def run(request_id):
         result = dict(space_id=session.space_id, page=page.label, state='opened')
         receipt.write_text(json.dumps(result), 'utf8')
         result['state'] = _login(page, check, folder)
+        if (folder / 'notification-hidden').exists():
+            result['reason'] = 'notification_hidden'
         receipt.write_text(json.dumps(result), 'utf8')
         # The caller uses the same page for the actual task, handoff or finish.
         return result

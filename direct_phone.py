@@ -177,7 +177,8 @@ class Receiver:
                 'message':self.last_error or ('휴대폰 직접 연결됨' if connected else '휴대폰 직접 연결 대기 · 연결 버튼에서 QR을 확인해 주세요.' if not count else '휴대폰 응답 대기 · Wi-Fi와 휴대폰 앱을 확인해 주세요.'),
                 'mode':'android_direct','uses_ai':False,'paired_devices':count,'last_seen':self.last_seen or None,
                 'phone_connection':{'connected':connected,'complete':self.source_info.get('complete',False),
-                                    'sources':self.source_info.get('sources',{})},'automatic_recovery':True}
+                                    'sources':self.source_info.get('sources',{}),
+                                    'pc_approval':self.source_info.get('pc_approval','unknown') if connected else 'unknown'},'automatic_recovery':True}
 
     def recover(self):
         return {'requested':False,'message':'직접 연결은 휴대폰 앱이 자동 재시도해요. 처음 연결할 때는 휴대폰 연결 버튼에서 QR을 읽어 주세요.'}
@@ -305,7 +306,9 @@ class Receiver:
             conversations.reconcile_removed(c)
             c.execute('UPDATE direct_phone_devices SET seen=?,last_seq=? WHERE id=?',(now,sequence,device))
             commands=self._commands(c,device,value['protocol'])
-        self.last_seen=now;self.source_info={'complete':value.get('complete') is True,'sources':sources}
+        approval=value.get('pc_approval')
+        if approval not in ('active','missing','unsupported'):approval='unknown'
+        self.last_seen=now;self.source_info={'complete':value.get('complete') is True,'sources':sources,'pc_approval':approval}
         return {'protocol':1,'commands':commands,'accepted':True}
 
     @staticmethod

@@ -43,6 +43,7 @@ public class BridgeService extends Service {
                 for(int i=0;i<notifications.length();i++)combined.put(notifications.getJSONObject(i));
                 long sequence=prefs.getLong("sequence",0)+1;prefs.edit().putLong("sequence",sequence).commit();
                 state.put("notifications",combined).put("protocol",2).put("sequence",sequence).put("acks",acks);
+                state.put("pc_approval",MainActivity.approvalState(this));
                 usedToken=token;
                 JSONObject response=Transport.request(prefs.getString("host",""),prefs.getString("pin",""),"/v1/sync",token,state);
                 Store.delivered(this,"events",combined,"revision");Store.delivered(this,"acks",acks,"id");

@@ -174,7 +174,9 @@
     const badge=$('notificationNavUnread');
     if(badge){badge.textContent=String(data.unread||0);badge.hidden=!data.unread;}
     const receiver=$('workNotificationReceiver'),connected=data.receiver?.phone_connection?.connected===true;
-    receiver.textContent=connected?'직접 연결됨':data.receiver?.message||'연결 확인 중';
+    const approval=data.receiver?.phone_connection?.pc_approval;
+    const deviceLabel=approval==='active'?' · Android 기기 승인됨':approval==='missing'?' · 휴대폰 앱 3번에서 기기 승인 필요':approval==='unsupported'?' · 기기 승인 미지원':'';
+    receiver.textContent=connected?'직접 연결됨'+deviceLabel:data.receiver?.message||'연결 확인 중';
     receiver.title=data.receiver?.message||'알림 수신 상태 확인 중';receiver.dataset.connected=String(connected);
     $('workNotificationScope').textContent=data.scope||'';
     const sources=Object.keys(data.receiver?.phone_connection?.sources||{});

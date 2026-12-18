@@ -18,6 +18,11 @@ the latest phone inventory before issuing a queued reply; removed or replaced
 notifications are reported without dispatch. Office retains the input until the
 phone reports acceptance, and never automatically resends a failed reply.
 
+Version 0.2.3 checks the saved association against Android before displaying approval.
+If it was revoked, button 3 starts the normal system approval flow again. The paired
+PC receives only the status, never the association ID. This does not grant access
+to protected messages. Install as an update to retain the current pairing.
+
 ## Install and pair
 
 1. Copy the locally built `aemeath-phone.apk` to the phone, for example by USB,

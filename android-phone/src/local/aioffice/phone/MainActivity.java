@@ -12,10 +12,18 @@ import android.view.*;
 import android.widget.*;
 
 public class MainActivity extends Activity {
-    private TextView state;
+    private TextView state, approvalResult;
+    private boolean approving;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){
-        state.setText(Store.prefs(MainActivity.this).getString("status","PC의 알림 → 휴대폰 연결에서 QR을 열어 주세요."));handler.postDelayed(this,2000);
+        String status=Store.prefs(MainActivity.this).getString("status","PC의 알림 → 휴대폰 연결에서 QR을 열어 주세요.");
+        if(!Store.prefs(MainActivity.this).getString("token","").isEmpty()){
+            String approval=approvalState(MainActivity.this);
+            status+="\n"+("active".equals(approval)?"Android 기기 승인 확인됨 · 인증문자 공개 여부는 별도입니다.":
+                "missing".equals(approval)?"Android 기기 승인 필요 · 아래 3번을 눌러 주세요.":
+                "unsupported".equals(approval)?"이 휴대폰은 PC 기기 승인을 지원하지 않아요.":"Android 기기 승인 상태를 확인하지 못했어요.");
+        }
+        state.setText(status);handler.postDelayed(this,3000);
     }};
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);getWindow().setStatusBarColor(0xff17191b);getWindow().setNavigationBarColor(0xff17191b);
@@ -30,6 +38,11 @@ public class MainActivity extends Activity {
         });
         button(layout,"2. 알림 접근 허용",()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         button(layout,"3. 연결한 PC를 기기로 승인",this::associate);
+        approvalResult=new TextView(this);
+        approvalResult.setTextColor(0xffafd94b);approvalResult.setPadding(0,8,0,18);
+        approvalResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        approvalResult.setText(saved==null?"기기 승인 결과가 여기에 표시됩니다.":saved.getString("pcApprovalResult",""));
+        layout.addView(approvalResult);
         button(layout,"4. 백그라운드 연결 허용",()->{
             try{startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName())));}
             catch(Exception error){startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}
@@ -42,27 +55,55 @@ public class MainActivity extends Activity {
         button(layout,"휴대폰에서 연결 해제",()->new AlertDialog.Builder(this).setMessage("PC 연결을 해제할까요? 다시 연결할 때 QR이 필요해요.").setNegativeButton("취소",null).setPositiveButton("연결 해제",(d,w)->{
             Store.prefs(this).edit().putBoolean("enabled",false).remove("token").remove("events").remove("acks").apply();stopService(new Intent(this,BridgeService.class));
             if(Build.VERSION.SDK_INT>=33){int id=Store.prefs(this).getInt("association",-1);if(id>=0)try{getSystemService(CompanionDeviceManager.class).disassociate(id);}catch(Exception ignored){}}
-            Store.prefs(this).edit().remove("association").apply();Store.status(this,"연결 해제됨");
+            Store.prefs(this).edit().remove("association").apply();result("PC 연결을 해제했습니다.");Store.status(this,"연결 해제됨");
         }).show());
         TextView note=new TextView(this);note.setText("알림 접근이 막히면 앱 정보 → 오른쪽 위 메뉴 → 제한된 설정 허용을 확인해 주세요.\n\n기기 승인과 알림 접근을 허용해도 Android 정책에 따라 인증문자 등 민감한 내용은 가려질 수 있어요. 실제 수신 결과로 확인해요.\n\n휴대폰에서 지울 수 없는 알림은 오피스에서도 정리할 수 없어요. 알림 정리는 메신저 대화 읽음과 달라요.");note.setTextColor(0xffaeb2b6);note.setPadding(0,20,0,10);layout.addView(note);
     }
     private void button(LinearLayout layout,String text,Runnable action){
         Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->action.run());layout.addView(b,new LinearLayout.LayoutParams(-1,-2));
     }
+    // A cached ID can survive the user revoking an association in system settings.
+    static String approvalState(Context context){
+        if(Build.VERSION.SDK_INT<33||!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP))return "unsupported";
+        int id=Store.prefs(context).getInt("association",-1);
+        if(id<0)return "missing";
+        try{
+            for(AssociationInfo item:context.getSystemService(CompanionDeviceManager.class).getMyAssociations()){
+                if(item.getId()==id&&item.isSelfManaged())return "active";
+            }
+            return "missing";
+        }catch(RuntimeException unavailable){return "unknown";}
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        out.putString("pcApprovalResult",approvalResult.getText().toString());
+        super.onSaveInstanceState(out);
+    }
+    private void result(String message){
+        approving=false;
+        approvalResult.setText(message);
+    }
     private void associate(){
-        if(Store.prefs(this).getString("token","").isEmpty()){Toast.makeText(this,"먼저 PC의 QR을 읽어 주세요.",Toast.LENGTH_LONG).show();return;}
-        if(Build.VERSION.SDK_INT<33){Toast.makeText(this,"이 Android 버전에서는 기기 승인 없이 알림 접근을 사용해요.",Toast.LENGTH_LONG).show();return;}
+        if(approving)return;
+        if(Store.prefs(this).getString("token","").isEmpty()){result("먼저 PC의 QR을 읽어 주세요.");return;}
+        if(Build.VERSION.SDK_INT<33){result("이 Android 버전에서는 기기 승인 없이 알림 접근을 사용해요.");return;}
         CompanionDeviceManager manager=getSystemService(CompanionDeviceManager.class);
-        int existing=Store.prefs(this).getInt("association",-1);
-        if(existing>=0){Toast.makeText(this,"이미 승인한 PC예요.",Toast.LENGTH_SHORT).show();return;}
+        String approval=approvalState(this);
+        if(!"missing".equals(approval)){
+            result("active".equals(approval)?"이미 승인된 PC입니다. 추가 승인 창은 열리지 않습니다.":
+                "unsupported".equals(approval)?"이 휴대폰에서는 기기 승인을 지원하지 않습니다.":"Android에서 승인 목록을 읽을 수 없습니다.");
+
+            return;
+        }
         try {
+            approving=true;approvalResult.setText("Android 기기 승인 창을 요청했습니다.");
+            handler.postDelayed(()->{if(approving&&hasWindowFocus())result("Android 승인 응답이 없습니다. 기기 설정에서 연결 상태를 확인해 주세요.");},15000);
             AssociationRequest request=new AssociationRequest.Builder().setSelfManaged(true).setDisplayName("AI OFFICE PC").build();
             manager.associate(request,getMainExecutor(),new CompanionDeviceManager.Callback(){
-                @Override public void onAssociationPending(IntentSender sender){try{startIntentSenderForResult(sender,30,null,0,0,0);}catch(Exception error){Store.status(MainActivity.this,"기기 승인 화면을 열지 못했어요.");}}
-                @Override public void onAssociationCreated(AssociationInfo info){Store.prefs(MainActivity.this).edit().putInt("association",info.getId()).apply();Store.status(MainActivity.this,"연결한 PC의 기기 승인을 받았어요.");BridgeService.start(MainActivity.this);}
-                @Override public void onFailure(CharSequence error){Store.status(MainActivity.this,"기기 승인을 완료하지 못했어요. 알림 접근 상태를 확인해 주세요.");}
+                @Override public void onAssociationPending(IntentSender sender){try{startIntentSenderForResult(sender,30,null,0,0,0);}catch(Exception error){result("Android 기기 승인 화면을 열지 못했어요.");}}
+                @Override public void onAssociationCreated(AssociationInfo info){Store.prefs(MainActivity.this).edit().putInt("association",info.getId()).apply();result("연결한 PC의 기기 승인을 받았어요.");BridgeService.start(MainActivity.this);}
+                @Override public void onFailure(CharSequence error){result("기기 승인이 취소됐거나 Android에서 승인하지 않았어요.");}
             });
-        }catch(Exception error){Store.status(this,"이 기기에서 연결 기기 승인을 지원하지 않아요. 알림 접근 권한으로 수신해요.");}
+        }catch(Exception error){result("Android에 기기 승인을 요청하지 못했어요.");}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
@@ -70,6 +111,11 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==30){
+            if(result!=RESULT_OK)result("기기 승인 절차가 완료되지 않았습니다.");
+            else if("active".equals(approvalState(this)))result("Android 기기 승인을 확인했습니다.");
+            return;
+        }
         if(request==20&&result==RESULT_OK&&data!=null){
             String value=data.getStringExtra("qr");Store.status(this,"PC 연결을 확인하고 있어요.");
             new Thread(()->{
