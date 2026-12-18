@@ -463,10 +463,10 @@ function syncCaption(){
  const last='업무총괄 확인 '+esc(stamp(B.meta.company?.at));
  const hours=src('schedule')?.hours;
  if(!hours?.length)return last;
- const hour=Number(new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Asia/Seoul'}).format(new Date()));
- const next=hours.find(n=>n>hour);
+ const korea=new Date(Date.now()+9*3600000),day=korea.getUTCDay();
+ const next=day>=1&&day<=5?hours.find(n=>n>korea.getUTCHours()):null;
  if(src('scheduled')?.running&&Date.now()-Date.parse(B.meta.scheduled.at)<360000)return last+' · 자동 확인 중';
- return last+' · 다음 '+(next?'':'내일 ')+String(next||hours[0]).padStart(2,'0')+':00';
+ return last+' · 다음 '+(next?'':day===0||day>=5?'월요일 ':'내일 ')+String(next||hours[0]).padStart(2,'0')+':00';
 }
 function moneyData(){
  const windows=src('orders')?.windows||[];
@@ -513,7 +513,9 @@ view.addEventListener('change',e=>{if(e.target.id==='costMonth'){costMonth=e.tar
 let checking=false;
 let checkedSlot='';
 function latestSlot(){
- const local=new Date(Date.now()+9*3600000).toISOString(),hour=+local.slice(11,13);
+ const korea=new Date(Date.now()+9*3600000);
+ if(korea.getUTCDay()===0||korea.getUTCDay()===6)return '';
+ const local=korea.toISOString(),hour=korea.getUTCHours();
  const due=src('schedule')?.hours?.filter(n=>n<=hour).at(-1);
  return due?local.slice(0,11)+String(due).padStart(2,'0')+':00':'';
 }
@@ -564,9 +566,14 @@ function stats(){
 function updates(){
  const a=B.tasks.filter(inbox);const c=src('company');
  const run=src('scheduled');
+ const history=src('scheduledHistory')||[];
+ const outcome=r=>r.error?esc(r.error):r.running?(Date.now()-Date.parse(r.at)>360000?'완료 미확인':'확인 중'):
+  '업무 변경 '+fmt(r.changed)+'건'+(r.unavailable?.length?' · '+esc(r.unavailable.join(', '))+' 갱신 실패':'')+(r.faults?' · 세부 이력 누락 '+fmt(r.faults)+'건':'');
+ const log=history.length?'<details><summary>최근 예약 확인 기록 · '+history.length+'회</summary>'+
+  history.map(r=>'<p class="sub">'+esc(stamp(r.slot))+'　'+outcome(r)+'</p>').join('')+'</details>':'';
  const schedule=src('schedule')?box('업무총괄 자동 확인',
-  '<p>매일　'+src('schedule').hours.map(h=>String(h).padStart(2,'0')+':00').join(' · ')+'</p>'+
-  '<p class="sub">'+(run?stamp(B.meta.scheduled.at)+'　'+(run.error?esc(run.error):run.running?(Date.now()-Date.parse(B.meta.scheduled.at)>360000?'완료 미확인':'확인 중'):'업무 변경 '+fmt(run.changed)+'건'):'첫 예약 확인 대기 중')+'</p>'):'';
+  '<p>평일 (월~금)　'+src('schedule').hours.map(h=>String(h).padStart(2,'0')+':00').join(' · ')+'</p>'+
+  '<p class="sub">'+(run?stamp(B.meta.scheduled.at)+'　'+outcome({...run,at:B.meta.scheduled.at}):'첫 예약 확인 대기 중')+'</p>'+log):'';
  view.innerHTML=title('업데이트','원본에서 새로 확인되거나 변경된 업무입니다. 확인 처리는 이 업무실에만 기록됩니다.')+
  schedule+
  '<div class="stack">'+box('원본 연결',`<p>업무총괄　${stamp(B.meta.company?.at)} · 전체 ${(c?.counts||[]).reduce((a,b)=>a+b,0)}건 중 관련 업무 ${c?.selected||0}건</p><p class="sub">비앤앤컴퍼니의 업무명과 원 담당자로 두 팀의 업무를 분류합니다. 직접 배정한 내용은 원본 갱신 후에도 유지됩니다.</p><hr class="rule"><p>웹디자인 보고서　${stamp(B.meta.design?.at)} · 최근 8일 조회</p><p class="sub">마케팅 전용 채널별 매출·재고는 별도 로그인 항목입니다. 실적 분석에는 업무총괄의 주문 통계가 표시됩니다.</p>`)+

@@ -67,7 +67,18 @@ def init():
 
 
 def snapshot(c, key, data):
-    c.execute('INSERT OR REPLACE INTO snapshots VALUES (?,?,?)', (key, now(), dump(data)))
+    at = now()
+    if key == 'scheduled':
+        # Keep each claim and its outcome together. Include the last pre-upgrade run.
+        saved = c.execute("SELECT body FROM snapshots WHERE key='scheduledHistory'").fetchone()
+        history = json.loads(saved[0]) if saved else []
+        prev = c.execute("SELECT at,body FROM snapshots WHERE key='scheduled'").fetchone()
+        if prev and not history:
+            history.append(dict(json.loads(prev[1]), at=prev[0]))
+        history = [dict(data, at=at)] + [r for r in history if r['slot'] != data['slot']]
+        c.execute('INSERT OR REPLACE INTO snapshots VALUES (?,?,?)',
+                  ('scheduledHistory', at, dump(history[:70])))
+    c.execute('INSERT OR REPLACE INTO snapshots VALUES (?,?,?)', (key, at, dump(data)))
 
 
 def record(c, key, kind, payload):
@@ -223,7 +234,7 @@ def _company_sync(space):
 def scheduled():
     # One local claim per Seoul slot. Never replay a missed or uncertain run.
     moment=dt.datetime.now(TZ)
-    if moment.hour not in CHECK_HOURS or moment.minute>=10 or not DATABASE.is_file():
+    if moment.weekday() >= 5 or moment.hour not in CHECK_HOURS or moment.minute>=10 or not DATABASE.is_file():
         return
     slot=moment.strftime('%Y-%m-%dT%H:00')
     with connection(True) as c:
@@ -239,6 +250,10 @@ def scheduled():
         error=str(exc) if type(exc) is ValueError and str(exc).startswith(('업무총괄','원본 목록')) else '업무총괄 연결 실패 · 직전 자료 유지'
         result=dict(error=error)
     with connection(True) as c:
+        if 'changed' in result:
+            row=c.execute("SELECT body FROM snapshots WHERE key='company'").fetchone()
+            info=json.loads(row[0]) if row else {}
+            result.update(unavailable=info.get('unavailable',[]), faults=len(info.get('faults') or []))
         snapshot(c,'scheduled',dict(slot=slot,**result))
     if 'error' in result:
         raise SystemExit(1)
