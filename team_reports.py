@@ -11,7 +11,7 @@ import team_desk as desk
 MARK = '보고관리'
 FINAL = '전달 최종본'
 STATES = {'미배정':'요청 확인', '진행 중':'작성·보완', '검토 중':'최종본 등록',
-          '보고 대기':'제출 기록', '완료':'종결', '보류':'지난 기록'}
+          '보고 대기':'제출 기록', '완료':'보고 완료', '보류':'지난 기록'}
 
 
 def research_guide():
@@ -61,8 +61,10 @@ def cases(c):
         if fields.get('priority')!=MARK:
             continue
         item=desk.detail(c,key)
+        final=next((h for h in item['history'] if h.get('author')==FINAL and h['kind']=='결과 보고'
+                    and (h.get('fileId') or h.get('link'))),{})
         yield dict(id=key,title=item['title'],rev=rev,state=STATES[item['state']],due=item['due'],
-                   final=next((h['fileName'] for h in item['history'] if h.get('fileId') and h.get('author')==FINAL),None),updated=changed)
+                   final=final.get('fileName') or ('웹 보고서' if final.get('link') else None),updated=changed)
 
 
 def attach(c,key,rev,blob,name,note,*,delivered):

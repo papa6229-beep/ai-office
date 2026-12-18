@@ -339,7 +339,7 @@ async function result(id){
  <footer class="full"><small>팀원에게 자동 발송되지 않습니다.</small>${btn('detail','업무 보기',id)}<button class="primary">기록 저장</button></footer></form>
  <div>${t.history.filter(h=>h.text||h.link||h.fileId).map(eventHtml).join('')}</div>`)
 }
-const docStates={'미배정':'요청 확인','진행 중':'작성·보완','검토 중':'최종본 등록','보고 대기':'제출 기록','완료':'종결','보류':'지난 기록'};
+const docStates={'미배정':'요청 확인','진행 중':'작성·보완','검토 중':'최종본 등록','보고 대기':'제출 기록','완료':'보고 완료','보류':'지난 기록'};
 let docKey='',docFilter='진행',docTerm='',docItem,docSeq=0;
 const docPast=t=>['완료','보류'].includes(t.state);
 const docFiles=t=>t.history.filter(h=>h.fileId&&h.author==='전달 최종본').slice(0,1);
@@ -428,13 +428,18 @@ function docRows(){
 }
 function docBody(t){
  const info=t.raw.info||{},files=docFiles(t),requests=info.requests||[];
- const finalFile=files.map(h=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>최종</strong><span><b>${esc(h.fileName)}</b><small>등록일 ${docDate(h.at)}　${esc(h.text)}</small></span><i>↓</i></a>`).join('');
+ const sent=t.history.find(h=>h.kind==='결과 보고'&&h.author==='전달 최종본'&&(h.fileId||h.link));
+ const web=sent&&!sent.fileId&&/^https?:\/\//i.test(sent.link);
+ const finalFile=web?`<a class="docVersion" href="${esc(sent.link)}" target="_blank" rel="noopener noreferrer"><strong>웹</strong><span><b>전달한 웹 보고서 열기</b><small>${esc(sent.text)}</small></span><i>↗</i></a>`:
+ files.map(h=>`<a class="docVersion" href="/file/${esc(h.fileId)}" download><strong>최종</strong><span><b>${esc(h.fileName)}</b><small>등록일 ${docDate(h.at)}　${esc(h.text)}</small></span><i>↓</i></a>`).join('');
+ const closed=t.state==='완료';
  const latest=requests.filter(r=>r.side).slice(0,4);
  const notes=t.history.filter(h=>!h.fileId&&h.kind!=='업무 등록'&&h.author!=='보고 일정');
  const timeline=notes.map(h=>h.fields?`<article class="timeline"><small>${stamp(h.at)}</small>　${esc([h.fields.state&&docStates[h.fields.state],h.fields.due!==undefined?'기한 '+(h.fields.due||'해제'):'',h.fields.instruction].filter(Boolean).join(' · '))}</article>`:eventHtml(h)).join('');
  const extra=t.state==='진행 중'&&t.history.find(h=>h.kind==='보완 요청');
  $('docBody').innerHTML=box(t.title,`<div class="docMeta">${teamTag(t.team)+tag(docStates[t.state],'wd')}<small>${esc(info.from||'직접 등록')}　·　${t.due?'기한 '+esc(t.due):t.raw.reportPlan?.length?'일정별 관리':'확정 기한 없음'}</small></div>
- <div id="aiPanel" aria-live="polite">작성 상태를 확인하고 있습니다.</div>
+ ${closed?finalFile:'<div id="aiPanel" aria-live="polite">작성 상태를 확인하고 있습니다.</div>'}
+ ${web&&files.length?`<details class="docSources"><summary>참고용 Word 사본</summary><a href="/file/${esc(files[0].fileId)}" download>${esc(files[0].fileName)}</a></details>`:''}
  <p class="block docLead">${esc(t.instruction||'요청 내용을 추가해 주세요.')}</p>
  ${info.brief?'<p class="dim">'+esc(info.brief)+'</p>':''}
  ${reportPlan(t)}
@@ -443,7 +448,7 @@ function docBody(t){
  ${info.points?.length?`<ul class="docPoints">${info.points.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:''}
  ${requests.length?`<details class="docSources"><summary>요청 원문과 후속 대화 · ${requests.length}건</summary>${requests.map(r=>`<article><small>${esc(r.label)}　${esc(r.when)}</small><p class="block">${esc(r.body)}</p></article>`).join('')}</details>`:''}
  <div class="docActs">${btn('docFile',files.length?'최종본 교체':'＋ 최종본 등록','','primary')}${btn('docNote','보완 요청·메모')}${btn('docEdit','담당 팀·상태·기한')}</div>`,btn('docAsk','✦ 에이메스','','flat'))+
- box('전달한 최종본',finalFile||'<p class="dim">전달한 파일이 확인되면 최종본 한 개만 등록합니다.</p>')+
+ (closed?'':box('전달한 최종본',finalFile||'<p class="dim">전달한 파일이 확인되면 최종본 한 개만 등록합니다.</p>'))+
  (timeline?box('진행 이력',timeline):'');
  aiPanel(t);
 }
