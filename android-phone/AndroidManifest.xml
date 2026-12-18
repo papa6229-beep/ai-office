@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.aioffice.phone" android:versionCode="5" android:versionName="0.2.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.aioffice.phone" android:versionCode="6" android:versionName="0.2.4">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -9,7 +9,6 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-  <uses-permission android:name="android.permission.REQUEST_COMPANION_SELF_MANAGED" />
   <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
   <uses-permission android:name="android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />

@@ -18,10 +18,10 @@ the latest phone inventory before issuing a queued reply; removed or replaced
 notifications are reported without dispatch. Office retains the input until the
 phone reports acceptance, and never automatically resends a failed reply.
 
-Version 0.2.3 checks the saved association against Android before displaying approval.
-If it was revoked, button 3 starts the normal system approval flow again. The paired
-PC receives only the status, never the association ID. This does not grant access
-to protected messages. Install as an update to retain the current pairing.
+Version 0.2.4 uses the Android system Bluetooth device picker for companion
+association. It does not request the privileged self-managed permission. The
+paired PC receives only the approval status. Android still decides which
+notification contents to share. Install as an update to retain the current pairing.
 
 ## Install and pair
 
@@ -32,9 +32,16 @@ to protected messages. Install as an update to retain the current pairing.
    Scan it using the companion's own QR button. Camera frames never leave the app.
 3. Grant notification access. If Android blocks a sideloaded app's special access,
    review its App info → menu → Allow restricted settings, then return to grant it.
-4. Approve the actually paired PC as a self-managed companion when Android supports
-   it; allow background connection and start the service. These are Android consent
-   dialogs, not permissions that the PC can grant on the user's behalf.
+4. For a PC-specific build, enable Bluetooth and Location on the phone, open
+   Windows Bluetooth settings on the paired PC and press button 3. Confirm only
+   the matching PC in the Android dialog. Allow background connection and start
+   the service. Network sync continues to use the existing pinned Wi-Fi connection.
+
+Build with `python android-phone/build.py --local-pc` on the paired receiver PC.
+The private APK includes the local Bluetooth radio address and the fingerprint
+of the public receiver certificate. Keep it local. No signing key, receiver
+private key, or login code is packaged. A generic build without this option
+retains network pairing but does not start an unfiltered Bluetooth scan.
 
 The one-time `enable-lan.ps1` administrator action allows TCP 8766 for the office
 Python executable, its selected private IPv4 address and LocalSubnet peers only.
