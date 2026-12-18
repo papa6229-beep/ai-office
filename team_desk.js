@@ -694,7 +694,7 @@ const coreActive=()=>coreData.rows.filter(t=>t.active&&t.group===coreTeam);
 const coreTotal=(rows,k)=>rows.reduce((n,t)=>n+t[k],0);
 const coreDiff=(v,b)=>Number.isFinite(v)&&b>0?((v/b-1)*100).toFixed(1)+'%':'–';
 const coreUnit=(v,k)=>Number.isFinite(v)?fmt(v)+({sales:'원',visits:'회',signups:'명',orders:'건',aov:'원'}[k]||''):'–';
-const coreLabels={sales:'주문 매출',orders:'주문',aov:'객단가',visits:'방문',signups:'가입'};
+const coreLabels={sales:'주문 매출',orders:'주문 건수',aov:'주문당 평균 금액',visits:'쇼핑몰 방문',signups:'신규 가입'};
 const coreAlert=t=>t.changed?tag('새 기록','mk'):'';
 async function coreDesk(){
  const seq=++coreSeq;
@@ -716,14 +716,24 @@ function coreNumbers(){
   return '<div><small>'+l+'</small><strong>'+coreUnit(v,k)+'</strong><span class="'+(change.startsWith('-')?'fall':'')+'">'+(change!=='–'&&v>b?'+':'')+change+'</span> <small>전년 '+coreUnit(b,k)+'</small></div>'
  }).join('');
  const costs=src('budget')||[],last=costs.at(-1);
+ const changes=['sales','orders','aov'].map(k=>{
+  const v=value(k),b=base(k);
+  if(!Number.isFinite(v)||!(b>0))return '';
+  const change=Math.abs((v/b-1)*100).toFixed(1);
+  return coreLabels[k]+' '+(v===b?'동일':(change==='0.0'?'0.1% 미만':change+'%')+(v>b?' 증가':' 감소'));
+ }).filter(Boolean);
  return '<section class="coreNumbers calCard"><div class="between"><b>바나나몰 주문 실적</b><select aria-label="실적 기간" id="coreWindow">'+option(windows.map(x=>x.label),w.label)+'</select></div>'+
+  '<div class="coreHeadline">'+(changes.length?'전년 대비 '+changes.join(', '):'전년 비교 자료가 없습니다.')+'</div>'+
+  '<div class="coreBase">'+esc(range(w.curRange))+' 기준　·　기간을 바꾸면 주문 실적만 달라집니다.</div>'+
+  '<details><summary>방문·가입·주문 수치와 전년 비교 보기</summary>'+
   '<div class="coreMetrics">'+cards+'</div><div class="coreBase">'+esc(range(w.curRange))+'　/　비교 '+esc(range(comp?.range))+
   '　·　방문 100회당 주문 '+ratio(base('orders'),base('visits'))+' → '+ratio(value('orders'),value('visits'))+'건</div>'+
-  '<details><summary>회사 마케팅비　'+esc(last?.month||'')+'　'+won(last?.items?.mkt)+'　·　월별 지출 및 비교 기준</summary>'+
-  '<p>비앤앤컴퍼니 KCP·주계좌·오프라인 합계입니다. 당월은 조회 시점의 예산운영 집계이며 업체별 정산액과 구분합니다. 쇼핑몰 주문 매출과 범위가 달라 두 수치로 ROAS나 순이익을 계산하지 않습니다.</p>'+
+  '<p>한 사람이 여러 번 방문할 수 있어 방문 100회당 주문 수와 고객 구매율은 다릅니다. 증감률은 (현재 값 ÷ 전년 값 − 1) × 100으로 계산합니다. 비교 기간은 업무총괄 기준이며 자료가 없으면 –로 표시합니다.</p>'+
+  btn('nav','장기 추이 보기',3,'flat')+'</details>'+
+  '<details><summary>회사 전체 마케팅비　'+esc(last?.month||'')+'　'+won(last?.items?.mkt)+'　·　월별 지출 보기</summary>'+
+  '<p>비앤앤컴퍼니의 KCP·주계좌·오프라인 지출을 합친 금액입니다. 이번 달은 조회 시점까지 집계했습니다. 회사 전체 비용에는 다른 사업 비용도 포함될 수 있어 바나나몰 매출에서 이 금액을 빼면 쇼핑몰 이익을 알 수 없습니다.</p>'+
   table(['월','마케팅비','전체 지출','지출 중 비중'],costs.map(x=>[esc(x.month),won(x.items.mkt),won(x.total),x.total>0&&Number.isFinite(x.items.mkt)?(100*x.items.mkt/x.total).toFixed(1)+'%':'–']))+
-  '<p>증감률은 (현재 ÷ 비교값 − 1) × 100입니다. 방문당 주문은 주문 건수 ÷ 방문 횟수로 고유 고객 구매율과 다릅니다. 비교일은 업무총괄 기준입니다. 미조회 값은 –로 표시합니다.</p>'+
-  btn('nav','장기 추이 보기',3,'flat')+btn('nav','매출·비용 상세',6,'flat')+'</details></section>';
+  btn('nav','매출·비용 상세',6,'flat')+'</details></section>';
 }
 function coreReference(r){
  const [,id,kind,no]=r.match(/^(\d+)([rf])(\d+)$/);
@@ -732,8 +742,16 @@ function coreReference(r){
 function coreGroup(group){
  if(!group)return empty('검토 자료가 없습니다.');
  return '<div class="reviewHead"><h2>'+esc(group.name)+'</h2><span>'+esc(group.description)+'</span></div>'+
- group.items.map(([title,fact,opinion,refs,type],i)=>'<article class="coreNote"><div class="coreLead"><em>'+String(i+1).padStart(2,'0')+'</em><h3>'+esc(title)+'</h3>'+tag(type)+'</div>'+
- '<p>'+esc(fact)+'</p><div class="coreAdvice"><b>에이메스 의견</b><span>'+esc(opinion)+'</span></div><div class="coreRefs">'+refs.split(' ').map(coreReference).join('')+'</div></article>').join('');
+ group.items.map(([title,fact,opinion,refs,type])=>{
+  const brief=group.briefs?.[title];
+  const links=refs.split(/\s+/).filter(Boolean);
+  return '<article class="coreNote"><h3>'+esc(brief?.title||title)+'</h3>'+
+   '<p>'+esc(brief?.fact||fact)+'</p>'+
+   '<div class="coreAdvice"><b>에이메스 의견</b><span>'+esc(brief?.idea||opinion)+'</span></div>'+
+   '<details><summary>상세 근거와 보고·피드백 '+links.length+'건 보기</summary>'+
+   (brief?'<p>'+tag(type)+' '+esc(fact)+'</p><p><b>검토 의견</b> '+esc(opinion)+'</p>':'')+
+   '<div class="coreRefs">'+links.map(coreReference).join('')+'</div></details></article>';
+ }).join('');
 }
 function corePatterns(){
  const list=coreActive(),n=coreTotal(list,'feedback'),counts={};
@@ -745,7 +763,7 @@ function corePatterns(){
 function coreLedger(){
  const filters=coreTeam==='web'?{active:'진행',done:'종료',all:'전체'}:{active:'진행',done:'종료',all:'전체',related:'연관 업무'};
  const theme=coreData.themes[coreTheme];
- return '<div class="reviewHead"><h2>업무 원장</h2><span>업무총괄의 등록 기한 순 · 기한 경과와 실제 지연은 별도 확인</span></div>'+
+ return '<div class="reviewHead"><h2>전체 업무와 보고 이력</h2><span>등록된 기한이 빠른 순서입니다. 기한이 지나도 이미 처리한 업무가 있을 수 있습니다.</span></div>'+
  '<div class="coreFilters"><div class="switch">'+Object.entries(filters).map(([k,v])=>btn('coreScope',v,k,coreScope===k?'on':'')).join('')+'</div><input id="coreFind" type="search" aria-label="업무 검색" placeholder="업무명 · 담당자 검색" value="'+esc(coreFind)+'"></div>'+
  (theme?'<div class="coreHint">'+esc(theme.terms)+' '+btn('coreScope','필터 해제 ×','active','flat')+'</div>':'')+
  '<div id="coreRows"></div>';
@@ -762,16 +780,16 @@ function coreRows(){
 function drawCore(){
  const web=coreTeam==='web',groups=coreData[coreTeam],all=coreData.rows.filter(t=>t.group===coreTeam),active=coreActive();
  const changed=all.filter(t=>t.changed);
- const nav=groups.map(g=>g.name).concat('업무 원장');
+ const nav=groups.map(g=>g.name).concat('전체 업무와 보고 이력');
  const total=coreTotal(all,'reports')+coreTotal(all,'feedback');
- const note='업무총괄 '+stamp(B.meta.company?.at)+' 확인　·　분석 의견 '+stamp(coreData.reviewed)+' 기준';
+ const note='업무총괄 확인 '+stamp(B.meta.company?.at)+'　·　업무별 검토 기준 '+stamp(coreData.reviewed);
  const top=title('핵심업무관리',note,'<div class="switch">'+btn('coreTeam','마케팅팀','marketing',web?'':'on')+btn('coreTeam','웹디자인팀','web',web?'on':'')+'</div>');
  view.innerHTML='<div class="coreDesk">'+top+(web?'':coreNumbers())+
  '<div class="coreLayout"><div class="coreSide calCard"><div class="coreCount"><b>'+all.length+'개 업무</b><small>진행 '+active.length+' · 종료 '+(all.length-active.length)+'</small>'+
  '<div>'+coreSummary('보고',coreTotal(all,'reports'))+coreSummary('피드백',coreTotal(all,'feedback'))+'</div></div>'+
  nav.map((l,i)=>btn('coreNav',l,i,i===coreTab?'picked':'')).join('')+
  '<details><summary>집계 범위</summary><p>업무총괄에서 팀 업무실이 업무명·담당자로 분류한 기록 '+total+'건입니다. 회차 없는 업무도 목록에 포함합니다. '+(web?'제출 보고에 근거한 요약입니다.':'마케팅 협업 건이 포함됩니다. 별도 연관 업무와 웹팀 자료는 이 수치에서 제외합니다.')+' 첨부 원본과 매체 계정의 원장까지 검증한 수치는 아닙니다.</p></details></div>'+
- '<section class="coreMain calCard">'+(changed.length?'<div class="coreUpdate">검토 후 변경 '+changed.length+'건　'+changed.map(t=>btn('coreItem',t.title,t.id,'flat')).join('')+'</div>':'')+
+ '<section class="coreMain calCard">'+(changed.length?'<details class="coreUpdate"><summary>검토 후 업무총괄에서 변경된 업무 '+changed.length+'건 보기</summary>'+changed.map(t=>btn('coreItem',t.title,t.id,'flat')).join('')+'</details>':'')+
  (coreTab===groups.length?coreLedger():coreGroup(groups[coreTab])+
  (!web&&coreTab===groups.length-1?corePatterns():'')+
  (!web&&coreTab===0?'<div class="coreUpcoming"><h3>피드백 후 확인할 업무</h3>'+active.filter(t=>t.kind==='feedback').slice(0,5).map(t=>btn('coreItem',(t.due?mmdd(t.due):'기한 미정')+'　'+t.title,t.id,'flat')).join('')+'</div>':''))+

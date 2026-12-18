@@ -1200,6 +1200,7 @@ nav button:hover,.aux a:hover{background:#30324b}
 .coreDesk .title{margin-bottom:16px}
 .coreNumbers{padding:14px 20px;margin-bottom:16px}
 .coreNumbers select{font-size:13px;padding:5px 9px}
+.coreHeadline{margin:5px 0;font-size:clamp(16px,1.24vw,21px);font-weight:750;line-height:1.55;letter-spacing:-.03em}
 .coreMetrics{display:grid;grid-template-columns:1.35fr repeat(4,1fr);gap:14px;margin:13px 0}
 .coreMetrics>div{border-left:1px solid var(--line);padding-left:16px}
 .coreMetrics>div:first-child{padding:0;border:none}
@@ -1209,7 +1210,9 @@ nav button:hover,.aux a:hover{background:#30324b}
 .coreDesk small,.coreHint,.coreBase,.reviewHead span,.corePatterns p,.coreDesk details p{color:var(--muted);font-size:13px}
 .coreMetrics small{font-size:12px}
 .coreDesk details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
-.coreDesk summary{color:#365778;font-size:13px;font-weight:650}
+.coreDesk summary{color:#365778;font-size:13px;font-weight:650;cursor:pointer}
+.coreDesk summary:hover{text-decoration:underline}
+.coreDesk :is(summary,button,select):focus-visible{outline:2px solid #007963;outline-offset:2px}
 .coreDesk details p{margin:10px 0}
 .coreLayout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px;align-items:start}
 .coreSide{position:sticky;top:12px;padding:10px}
@@ -1224,18 +1227,21 @@ nav button:hover,.aux a:hover{background:#30324b}
 .reviewHead,.coreNote,.corePatterns,.coreUpcoming{padding:18px 24px}
 .reviewHead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .coreNote,.corePatterns,.coreUpcoming{border-top:1px solid var(--line)}
-.coreLead,.coreRefs,.coreFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.coreLead em{font-size:13px;font-weight:750;font-style:normal;color:#658096}
-.coreLead h3{font-size:16px;line-height:1.45}
-.coreLead .tag{margin-left:auto}
-.coreNote p{line-height:1.74;margin:9px 0;color:#30465a}
-.coreAdvice{display:flex;gap:14px;background:#f0f8f5;color:#264c44;padding:11px 14px;border-radius:8px;line-height:1.65}
+.coreRefs,.coreFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.coreNote h3{font-size:clamp(16px,1.13vw,19px);line-height:1.5;letter-spacing:-.025em}
+.coreNote p{max-width:52em;line-height:1.7;margin:7px 0 10px;color:#30465a}
+.coreAdvice{display:flex;align-items:baseline;gap:12px;color:#264c44;line-height:1.65;font-size:14px}
+.coreAdvice span{max-width:48em}
+.coreNote details{border:0;margin:9px 0 0;padding:0}
+.coreNote details[open]{background:#f5f8fb;border-radius:8px;padding:12px 14px}
+.coreNote details[open] p{font-size:14px}
 .coreAdvice b{flex:none;color:#00664d;font-size:13px}
 .coreRefs{margin-top:10px;gap:6px}
 .coreRef{font-size:12px;color:#4b5e75;border:none;padding:5px 9px;background:#f1f4f8}
 .coreRef.fb{color:#5147a0;background:#f3f2fc}
 .coreRef:hover{text-decoration:underline}
-.coreUpdate{background:#fff6e4;padding:12px 20px;color:#905909}
+.coreMain details.coreUpdate{background:#fff6e4;padding:10px 24px;border:0;margin:0}
+.coreUpdate summary{color:#845112}
 .coreHint{padding:10px 22px}
 .coreFilters{padding:0 22px;justify-content:space-between}
 .coreFilters .switch{flex-wrap:wrap}
